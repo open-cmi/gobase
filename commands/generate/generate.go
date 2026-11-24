@@ -6,7 +6,7 @@ import (
 	"os"
 
 	"github.com/open-cmi/gobase/essential/migrate"
-	"github.com/open-cmi/gobase/essential/subcommands"
+	"github.com/open-cmi/gobase/essential/cli"
 )
 
 type GenerateCommand struct {
@@ -38,5 +38,5 @@ func (c *GenerateCommand) Run() error {
 }
 
 func init() {
-	subcommands.RegisterCommand("generate", &GenerateCommand{})
+	cli.Register("generate", &GenerateCommand{})
 }

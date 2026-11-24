@@ -1,11 +1,11 @@
 package gobase
 
 import (
-	"github.com/open-cmi/gobase/essential/subcommands"
+	"github.com/open-cmi/gobase/essential/cli"
 
 	_ "github.com/open-cmi/gobase/commands"
 )
 
 func Run() error {
-	return subcommands.Run()
+	return cli.Run()
 }

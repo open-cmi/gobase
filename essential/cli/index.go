@@ -1,10 +1,11 @@
-package subcommands
+package cli
 
 import (
 	"errors"
 	"fmt"
 	"os"
 	"path"
+	"strings"
 )
 
 type Command interface {
@@ -13,13 +14,13 @@ type Command interface {
 }
 
 var cmdmapping map[string]Command = make(map[string]Command)
-var RootCommand Command
+var defaultCommand Command
 
-func DefaultCommand(cmd Command) {
-	RootCommand = cmd
+func SetDefault(cmd Command) {
+	defaultCommand = cmd
 }
 
-func RegisterCommand(key string, cmd Command) error {
+func Register(key string, cmd Command) error {
 	_, found := cmdmapping[key]
 	if found {
 		return errors.New("command has been registered")
@@ -33,14 +34,21 @@ func RegisterCommand(key string, cmd Command) error {
 func Run() error {
 	prog := path.Base(os.Args[0])
 	if len(os.Args) < 2 {
+		if defaultCommand != nil {
+			os.Args = append(os.Args, "default")
+			return defaultCommand.Run()
+		}
 		return fmt.Errorf("see '%s help'", prog)
 	}
 
 	var err error
-	key := os.Args[1]
-	cmd, ok := cmdmapping[key]
+	args1 := os.Args[1]
+	cmd, ok := cmdmapping[args1]
 	if ok {
 		err = cmd.Run()
+	} else if strings.HasPrefix(args1, "-") && defaultCommand != nil {
+		os.Args = append([]string{os.Args[0], "default"}, os.Args[1:]...)
+		err = defaultCommand.Run()
 	} else {
 		return fmt.Errorf("'%s' is not a sub command\nsee '%s help'", os.Args[1], prog)
 	}

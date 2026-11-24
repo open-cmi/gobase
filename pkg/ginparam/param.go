@@ -11,6 +11,7 @@ import (
 
 // ListOption 类型别名，指向 types.ListOption
 type ListOption = types.ListOption
+type OrderItem = types.OrderItem
 
 // GetUser 从 gin.Context 获取 "user" 字段对应的 map (若存在)
 func GetUser(c *gin.Context) map[string]interface{} {
@@ -27,9 +28,9 @@ func GetUser(c *gin.Context) map[string]interface{} {
 }
 
 // ParseListOption 别名，兼容复数形式调用
-// 从 gin.Context 解析出 types.ListOption (page, page_size, orders)
-func ParseListOption(c *gin.Context) types.ListOption {
-	var q types.ListOption
+// 从 gin.Context 解析出 ListOption (page, page_size, orders)
+func ParseListOption(c *gin.Context) ListOption {
+	var q ListOption
 
 	// 1. 解析 page (默认第 1 页)
 	pagestr := c.DefaultQuery("page", "1")
@@ -50,7 +51,7 @@ func ParseListOption(c *gin.Context) types.ListOption {
 	// 3. 解析 orders
 	// 3.1 优先解析 JSON 格式: ?orders=[{"field":"created_time","order":"desc"}]
 	if ordersJSON := c.Query("orders"); ordersJSON != "" {
-		var items []types.OrderItem
+		var items []OrderItem
 		if err := json.Unmarshal([]byte(ordersJSON), &items); err == nil && len(items) > 0 {
 			q.Orders = items
 			return q
@@ -63,7 +64,7 @@ func ParseListOption(c *gin.Context) types.ListOption {
 	return q
 }
 
-func parseOrderItems(c *gin.Context) []types.OrderItem {
+func parseOrderItems(c *gin.Context) []OrderItem {
 	orderBys := c.QueryArray("order_by")
 	if len(orderBys) == 0 {
 		if ob := c.Query("order_by"); ob != "" {
@@ -79,7 +80,7 @@ func parseOrderItems(c *gin.Context) []types.OrderItem {
 		fallbackOrder = "desc"
 	}
 
-	var items []types.OrderItem
+	var items []OrderItem
 	for _, entry := range orderBys {
 		parts := strings.Split(entry, ",")
 		for _, part := range parts {
@@ -88,12 +89,12 @@ func parseOrderItems(c *gin.Context) []types.OrderItem {
 				continue
 			}
 			if idx := strings.Index(part, ":"); idx != -1 {
-				items = append(items, types.OrderItem{
+				items = append(items, OrderItem{
 					Field: strings.TrimSpace(part[:idx]),
 					Order: strings.TrimSpace(part[idx+1:]),
 				})
 			} else {
-				items = append(items, types.OrderItem{
+				items = append(items, OrderItem{
 					Field: part,
 					Order: fallbackOrder,
 				})

@@ -8,7 +8,7 @@ import (
 
 	"github.com/open-cmi/gobase/essential/config"
 	"github.com/open-cmi/gobase/essential/logger"
-	"github.com/open-cmi/gobase/essential/subcommands"
+	"github.com/open-cmi/gobase/essential/cli"
 	"github.com/open-cmi/gobase/essential/webserver"
 	"github.com/open-cmi/gobase/initial"
 )
@@ -39,10 +39,6 @@ func Wait() error {
 	}
 }
 
-func Fini() {
-	webserver.Close()
-}
-
 func (c *RunCommand) Synopsis() string {
 	return "run main program"
 }
@@ -51,6 +47,7 @@ func (c *RunCommand) Run() error {
 
 	runCmd := flag.NewFlagSet("run", flag.ExitOnError)
 	runCmd.StringVar(&c.ConfigFile, "config", c.ConfigFile, "config file")
+	runCmd.StringVar(&c.ConfigFile, "c", c.ConfigFile, "config file (shorthand)")
 
 	err := runCmd.Parse(os.Args[2:])
 	if err != nil {
@@ -74,13 +71,13 @@ func (c *RunCommand) Run() error {
 		return err
 	}
 
-	defer Fini()
+	defer initial.Fini()
 
 	logger.Infof("server started successfully, press Ctrl+C to stop\n")
 	return Wait()
 }
 
 func init() {
-	subcommands.RegisterCommand("run", &RunCommand{})
-	subcommands.DefaultCommand(&RunCommand{})
+	cli.Register("run", &RunCommand{})
+	cli.SetDefault(&RunCommand{})
 }

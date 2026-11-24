@@ -1,4 +1,4 @@
-package subcommands
+package cli
 
 import (
 	"fmt"
@@ -25,5 +25,5 @@ func (c *HelpCommand) Run() error {
 }
 
 func init() {
-	RegisterCommand("help", &HelpCommand{})
+	Register("help", &HelpCommand{})
 }

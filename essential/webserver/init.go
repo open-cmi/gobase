@@ -49,5 +49,5 @@ func Init() error {
 }
 
 func init() {
-	initial.Register("webserver", initial.PhaseFinal, Init)
+	initial.RegisterWithFini("webserver", initial.PhaseFinal, Init, Close)
 }

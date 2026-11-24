@@ -5,7 +5,7 @@ import (
 	"os"
 
 	"github.com/open-cmi/gobase/essential/migrate"
-	"github.com/open-cmi/gobase/essential/subcommands"
+	"github.com/open-cmi/gobase/essential/cli"
 )
 
 type ListCommand struct {
@@ -33,5 +33,5 @@ func (c *ListCommand) Run() error {
 }
 
 func init() {
-	subcommands.RegisterCommand("list", &ListCommand{})
+	cli.Register("list", &ListCommand{})
 }

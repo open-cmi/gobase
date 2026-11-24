@@ -239,7 +239,7 @@ func BuildPageClause(page, pageSize int) string {
 // BuildOrderClause 安全拼接多字段排序子句 (防 SQL 注入)
 // 例如: items = [{Field: "created_at", Order: "desc"}, {Field: "id", Order: "asc"}]
 // 生成: " ORDER BY created_at desc, id asc"
-func BuildOrderClause(items []types.OrderItem, allowedFields []string) string {
+func BuildOrderClause(items []OrderItem, allowedFields []string) string {
 	if len(items) == 0 || len(allowedFields) == 0 {
 		return ""
 	}
@@ -271,7 +271,7 @@ func BuildOrderClause(items []types.OrderItem, allowedFields []string) string {
 }
 
 // BuildFinalClause 一键根据 ListOption 指针生成多字段排序 + 分页子句
-func BuildFinalClause(param *types.ListOption, allowedFields []string) string {
+func BuildFinalClause(param *ListOption, allowedFields []string) string {
 	if param == nil {
 		return ""
 	}
@@ -279,7 +279,7 @@ func BuildFinalClause(param *types.ListOption, allowedFields []string) string {
 }
 
 // BuildFinalClauseByOrders 根据具体的分页参数和排序项列表生成子句
-func BuildFinalClauseByOrders(page, pageSize int, items []types.OrderItem, allowedFields []string) string {
+func BuildFinalClauseByOrders(page, pageSize int, items []OrderItem, allowedFields []string) string {
 	return BuildOrderClause(items, allowedFields) + BuildPageClause(page, pageSize)
 }
 
@@ -288,7 +288,7 @@ func BuildSingleOrderClause(orderBy, order string, allowedFields []string) strin
 	if orderBy == "" {
 		return ""
 	}
-	return BuildOrderClause([]types.OrderItem{{Field: orderBy, Order: order}}, allowedFields)
+	return BuildOrderClause([]OrderItem{{Field: orderBy, Order: order}}, allowedFields)
 }
 
 // BuildSingleFinalClause 便捷函数：单字段排序 + 分页

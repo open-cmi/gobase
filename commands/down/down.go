@@ -8,7 +8,7 @@ import (
 	"github.com/open-cmi/gobase/essential/config"
 	"github.com/open-cmi/gobase/essential/migrate"
 	"github.com/open-cmi/gobase/essential/sqldb"
-	"github.com/open-cmi/gobase/essential/subcommands"
+	"github.com/open-cmi/gobase/essential/cli"
 )
 
 type DownCommand struct {
@@ -53,5 +53,5 @@ func (c *DownCommand) Run() error {
 }
 
 func init() {
-	subcommands.RegisterCommand("down", &DownCommand{})
+	cli.Register("down", &DownCommand{})
 }
