@@ -1,0 +1,174 @@
+package tlvrpc
+
+import (
+	"context"
+	"errors"
+	"net"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestBidirectionalCallAndPush(t *testing.T) {
+	c1, c2 := net.Pipe()
+	defer c1.Close()
+	defer c2.Close()
+
+	a := NewConnClient(c1, Config{Name: "A"})
+	b := NewConnClient(c2, Config{Name: "B"})
+	defer a.Close()
+	defer b.Close()
+
+	// B handles A->B requests (type 0x01)
+	b.RegisterHandler(0x01, func(ctx context.Context, msgType uint16, payload []byte) ([]byte, error) {
+		return append([]byte("b-ack:"), payload...), nil
+	})
+
+	// A handles B->A requests (type 0x02)
+	a.RegisterHandler(0x02, func(ctx context.Context, msgType uint16, payload []byte) ([]byte, error) {
+		return append([]byte("a-ack:"), payload...), nil
+	})
+
+	// A handles B->A push (type 0x03)
+	pushCh := make(chan string, 1)
+	a.RegisterHandler(0x03, func(ctx context.Context, msgType uint16, payload []byte) ([]byte, error) {
+		pushCh <- string(payload)
+		return nil, nil
+	})
+
+	// Concurrent bidirectional Calls
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		resp, err := a.Call(ctx, 0x01, []byte("hello-b"))
+		if err != nil {
+			t.Errorf("a.Call failed: %v", err)
+			return
+		}
+		if string(resp) != "b-ack:hello-b" {
+			t.Errorf("unexpected a.Call resp: %q", resp)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		resp, err := b.Call(ctx, 0x02, []byte("hello-a"))
+		if err != nil {
+			t.Errorf("b.Call failed: %v", err)
+			return
+		}
+		if string(resp) != "a-ack:hello-a" {
+			t.Errorf("unexpected b.Call resp: %q", resp)
+		}
+	}()
+	wg.Wait()
+
+	// B -> A one-way Push
+	if err := b.Push(0x03, []byte("notify-a")); err != nil {
+		t.Fatalf("b.Push failed: %v", err)
+	}
+	select {
+	case got := <-pushCh:
+		if got != "notify-a" {
+			t.Fatalf("unexpected push: %q", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timeout waiting for push")
+	}
+}
+
+func TestCallTimeoutAndDisconnect(t *testing.T) {
+	c1, c2 := net.Pipe()
+	a := NewConnClient(c1, Config{Name: "A"})
+	b := NewConnClient(c2, Config{Name: "B"})
+	defer a.Close()
+
+	// B does not register handler -> A's Call should time out
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	_, err := a.Call(ctx, 0x10, []byte("ping"))
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected DeadlineExceeded, got %v", err)
+	}
+
+	// Disconnect B while A has an in-flight Call -> A should wake up with ErrClosed
+	errCh := make(chan error, 1)
+	go func() {
+		ctx2, cancel2 := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel2()
+		_, e := a.Call(ctx2, 0x10, []byte("ping"))
+		errCh <- e
+	}()
+	time.Sleep(20 * time.Millisecond)
+	_ = b.Close()
+
+	select {
+	case e := <-errCh:
+		if !errors.Is(e, ErrClosed) {
+			t.Fatalf("expected ErrClosed, got %v", e)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("pending Call did not wake up on disconnect")
+	}
+}
+
+func TestServerBidirectional(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(ServerConfig{})
+	srv.RegisterHandler(0x01, func(ctx context.Context, msgType uint16, payload []byte) ([]byte, error) {
+		return append([]byte("srv:"), payload...), nil
+	})
+	go func() { _ = srv.serve(ln) }()
+	defer srv.Close()
+
+	pushCh := make(chan string, 1)
+	cli := NewClient(Config{Address: ln.Addr().String()})
+	cli.RegisterHandler(0x02, func(ctx context.Context, msgType uint16, payload []byte) ([]byte, error) {
+		pushCh <- string(payload)
+		return nil, nil
+	})
+	cli.Start()
+	defer cli.Close()
+
+	// Wait for connection
+	deadline := time.Now().Add(2 * time.Second)
+	for !cli.IsConnected() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !cli.IsConnected() {
+		t.Fatal("client failed to connect to server")
+	}
+
+	// Client -> Server Call
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	resp, err := cli.Call(ctx, 0x01, []byte("ping"))
+	if err != nil || string(resp) != "srv:ping" {
+		t.Fatalf("unexpected call result: resp=%q err=%v", resp, err)
+	}
+
+	// Server -> Client BroadcastPush
+	srv.BroadcastPush(0x02, []byte("hello-client"))
+	select {
+	case got := <-pushCh:
+		if got != "hello-client" {
+			t.Fatalf("unexpected push: %q", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timeout waiting for server push")
+	}
+
+	// Built-in FlagPing -> FlagPong heartbeat
+	pingCtx, pingCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer pingCancel()
+	if err := cli.ping(pingCtx); err != nil {
+		t.Fatalf("heartbeat ping failed: %v", err)
+	}
+}

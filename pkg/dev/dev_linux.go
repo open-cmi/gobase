@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-func getDeviceIDFromDisk() string {
+func GetDeviceIDFromDisk() string {
 	execPath, err := os.Executable()
 	if err != nil {
 		return ""
@@ -62,7 +62,7 @@ func getDeviceIDFromDisk() string {
 	return uuid
 }
 
-func getDeviceIDFromFile() string {
+func GetDeviceIDFromFile() string {
 	var deviceIDFiles []string = []string{
 		"/etc/machine-id",
 		"/var/lib/dbus/machine-id",
@@ -84,11 +84,22 @@ func getDeviceIDFromFile() string {
 }
 
 // GetDeviceID func
+// Deprecated: Use GetDevID instead. if prefer disk id, please use GetDeviceIDFromDisk
 func GetDeviceID() string {
-	id := getDeviceIDFromDisk()
+	id := GetDeviceIDFromDisk()
 	if id != "" {
 		return id
 	}
 
-	return getDeviceIDFromFile()
+	return GetDeviceIDFromFile()
+}
+
+// weak device id, file is ok
+func GetDevID() string {
+	id := GetDeviceIDFromFile()
+	if id != "" {
+		return id
+	}
+
+	return GetDeviceIDFromDisk()
 }
