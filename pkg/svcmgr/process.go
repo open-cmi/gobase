@@ -193,3 +193,15 @@ func pidAlive(pid int) bool {
 	}
 	return syscall.Kill(pid, 0) == nil
 }
+
+func (pm *ProcessManager) Reload(name string) error {
+	spec, err := pm.getSpec(name)
+	if err != nil {
+		return err
+	}
+	pid, err := readPidFile(spec.PidFile)
+	if err != nil {
+		return fmt.Errorf("svcmgr/process: %q is not running (%w)", name, err)
+	}
+	return syscall.Kill(pid, syscall.SIGHUP)
+}

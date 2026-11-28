@@ -24,6 +24,7 @@ func (m *systemdManager) exec(action, name string) error {
 func (m *systemdManager) Start(name string) error   { return m.exec("start", name) }
 func (m *systemdManager) Stop(name string) error    { return m.exec("stop", name) }
 func (m *systemdManager) Restart(name string) error { return m.exec("restart", name) }
+func (m *systemdManager) Reload(name string) error  { return m.exec("reload", name) }
 func (m *systemdManager) Enable(name string) error  { return m.exec("enable", name) }
 func (m *systemdManager) Disable(name string) error { return m.exec("disable", name) }
 

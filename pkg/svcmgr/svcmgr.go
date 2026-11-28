@@ -11,6 +11,7 @@ type Manager interface {
 	Start(name string) error
 	Stop(name string) error
 	Restart(name string) error
+	Reload(name string) error
 	Enable(name string) error
 	Disable(name string) error
 	IsRunning(name string) (bool, error)

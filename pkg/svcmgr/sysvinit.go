@@ -25,6 +25,7 @@ func (m *sysvinitManager) serviceCmd(name, action string) error {
 func (m *sysvinitManager) Start(name string) error   { return m.serviceCmd(name, "start") }
 func (m *sysvinitManager) Stop(name string) error    { return m.serviceCmd(name, "stop") }
 func (m *sysvinitManager) Restart(name string) error { return m.serviceCmd(name, "restart") }
+func (m *sysvinitManager) Reload(name string) error  { return m.serviceCmd(name, "reload") }
 
 func (m *sysvinitManager) Enable(name string) error {
 	if _, err := exec.LookPath("update-rc.d"); err == nil {
