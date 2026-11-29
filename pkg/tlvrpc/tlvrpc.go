@@ -3,6 +3,7 @@ package tlvrpc
 import (
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,7 +14,9 @@ import (
 )
 
 const (
-	ProtocolVersion uint8 = 1
+	ProtocolVersionV1 uint8 = 1
+	ProtocolVersionV2 uint8 = 2
+	ProtocolVersion   uint8 = ProtocolVersionV1
 
 	FlagRequest  uint8 = 0
 	FlagResponse uint8 = 1
@@ -59,8 +62,9 @@ type Config struct {
 }
 
 type response struct {
-	data []byte
-	err  error
+	version uint8
+	data    []byte
+	err     error
 }
 
 // Client is a full-duplex TLV RPC client supporting bidirectional Call, Push, and Handler.
@@ -146,8 +150,27 @@ func (c *Client) Close() error {
 }
 
 // Call sends a FlagRequest and waits for the matching FlagResponse or ctx cancellation.
+// For ProtocolVersionV2 responses, it unwraps {"ret":0,"msg":"","data":...} and returns data or msg as error.
 func (c *Client) Call(ctx context.Context, msgType uint16, payload []byte) ([]byte, error) {
-	return c.callFrame(ctx, msgType, FlagRequest, payload)
+	resp, err := c.callFrame(ctx, msgType, FlagRequest, payload)
+	if err != nil {
+		return nil, err
+	}
+	if resp.version == ProtocolVersionV2 {
+		var v2 struct {
+			Ret  int             `json:"ret"`
+			Msg  string          `json:"msg"`
+			Data json.RawMessage `json:"data"`
+		}
+		if err := json.Unmarshal(resp.data, &v2); err != nil {
+			return nil, err
+		}
+		if v2.Ret != 0 {
+			return nil, errors.New(v2.Msg)
+		}
+		return v2.Data, nil
+	}
+	return resp.data, nil
 }
 
 func (c *Client) ping(ctx context.Context) error {
@@ -155,9 +178,9 @@ func (c *Client) ping(ctx context.Context) error {
 	return err
 }
 
-func (c *Client) callFrame(ctx context.Context, msgType uint16, flags uint8, payload []byte) ([]byte, error) {
+func (c *Client) callFrame(ctx context.Context, msgType uint16, flags uint8, payload []byte) (response, error) {
 	if uint32(len(payload)) > c.cfg.MaxPayload {
-		return nil, ErrPayloadLarge
+		return response{}, ErrPayloadLarge
 	}
 
 	seq := atomic.AddUint32(&c.seq, 1)
@@ -169,18 +192,18 @@ func (c *Client) callFrame(ctx context.Context, msgType uint16, flags uint8, pay
 
 	if err := c.writeFrame(msgType, flags, seq, payload); err != nil {
 		c.removePending(seq)
-		return nil, err
+		return response{}, err
 	}
 
 	select {
 	case resp, ok := <-ch:
 		if !ok {
-			return nil, ErrClosed
+			return response{}, ErrClosed
 		}
-		return resp.data, resp.err
+		return resp, resp.err
 	case <-ctx.Done():
 		c.removePending(seq)
-		return nil, ctx.Err()
+		return response{}, ctx.Err()
 	}
 }
 
@@ -298,7 +321,7 @@ func (c *Client) dispatch(hdr Header, payload []byte) {
 		}
 		c.pendingMu.Unlock()
 		if ok {
-			ch <- response{data: payload}
+			ch <- response{version: hdr.Ver, data: payload}
 		}
 	case FlagPing:
 		go func() {
