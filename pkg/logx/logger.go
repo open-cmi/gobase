@@ -30,28 +30,73 @@ type Logger struct {
 	option  Option
 }
 
+type colorWriter struct {
+	w     io.Writer
+	color string
+}
+
+func (cw *colorWriter) Write(p []byte) (int, error) {
+	if cw.color == "" {
+		return cw.w.Write(p)
+	}
+	colored := make([]byte, 0, len(cw.color)+len(p)+4)
+	colored = append(colored, cw.color...)
+	colored = append(colored, p...)
+	colored = append(colored, "\033[0m"...)
+	if _, err := cw.w.Write(colored); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+func isTerminal(f *os.File) bool {
+	info, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	return (info.Mode() & os.ModeCharDevice) != 0
+}
+
+func newLevelWriter(fileWriter io.Writer, useStdout bool, color string) io.Writer {
+	var stdoutWriter io.Writer
+	if useStdout {
+		if isTerminal(os.Stdout) {
+			stdoutWriter = &colorWriter{w: os.Stdout, color: color}
+		} else {
+			stdoutWriter = os.Stdout
+		}
+	}
+	if fileWriter != nil && stdoutWriter != nil {
+		return io.MultiWriter(stdoutWriter, fileWriter)
+	}
+	if fileWriter != nil {
+		return fileWriter
+	}
+	if stdoutWriter != nil {
+		return stdoutWriter
+	}
+	return io.Discard
+}
+
 func NewLogger(option *Option) *Logger {
 	var logger Logger
 
-	var wr io.Writer = os.Stdout
+	var fileWriter io.Writer
+	useStdout := true
 	if option.Dir != "" && option.Dir != "stdout" {
-		tw := &timewriter.TimeWriter{
+		fileWriter = &timewriter.TimeWriter{
 			Dir:        option.Dir,        // 日志路径
 			Compress:   option.Compress,   // 是否压缩
 			ReserveDay: option.ReserveDay, // 老化天数
 		}
-		if option.Stdout {
-			wr = io.MultiWriter(os.Stdout, tw)
-		} else {
-			wr = tw
-		}
+		useStdout = option.Stdout
 	}
 
-	logger.printer = make(map[Level]*log.Logger, 0)
-	logger.printer[Debug] = log.New(wr, "[DEBUG] ", log.Ldate|log.Lmicroseconds)
-	logger.printer[Info] = log.New(wr, "[INFO] ", log.Ldate|log.Lmicroseconds)
-	logger.printer[Warn] = log.New(wr, "[WARN] ", log.Ldate|log.Lmicroseconds)
-	logger.printer[Error] = log.New(wr, "[ERROR] ", log.Ldate|log.Lmicroseconds)
+	logger.printer = make(map[Level]*log.Logger, 4)
+	logger.printer[Debug] = log.New(newLevelWriter(fileWriter, useStdout, "\033[36m"), "[DEBUG] ", log.Ldate|log.Lmicroseconds)
+	logger.printer[Info] = log.New(newLevelWriter(fileWriter, useStdout, "\033[32m"), "[INFO] ", log.Ldate|log.Lmicroseconds)
+	logger.printer[Warn] = log.New(newLevelWriter(fileWriter, useStdout, "\033[33m"), "[WARN] ", log.Ldate|log.Lmicroseconds)
+	logger.printer[Error] = log.New(newLevelWriter(fileWriter, useStdout, "\033[31m"), "[ERROR] ", log.Ldate|log.Lmicroseconds)
 
 	logger.option = *option
 	return &logger
