@@ -159,8 +159,8 @@ func (c *Client) Call(ctx context.Context, msgType uint16, payload []byte) ([]by
 	if resp.version == ProtocolVersionV2 {
 		var v2 struct {
 			Ret  int             `json:"ret"`
-			Msg  string          `json:"msg"`
-			Data json.RawMessage `json:"data"`
+			Msg  string          `json:"msg,omitempty"`
+			Data json.RawMessage `json:"data,omitempty"`
 		}
 		if err := json.Unmarshal(resp.data, &v2); err != nil {
 			return nil, err
