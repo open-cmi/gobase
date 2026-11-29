@@ -31,6 +31,11 @@ func Register(key string, cmd Command) error {
 	return nil
 }
 
+// Override registers or replaces an existing command by key.
+func Override(key string, cmd Command) {
+	cmdmapping[key] = cmd
+}
+
 func Run() error {
 	prog := path.Base(os.Args[0])
 	if len(os.Args) < 2 {

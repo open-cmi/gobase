@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/jmoiron/sqlx"
+	"github.com/open-cmi/gobase/essential/logger"
 )
 
 // UpOpt up operation
@@ -31,10 +32,9 @@ func (o *UpOpt) Run() error {
 		SetMigrateMode("go")
 	} else {
 		SetMigrateMode("sql")
-	}
-
-	if o.Input != "" {
-		SetMigrateDir(o.Input)
+		if o.Input != "" {
+			SetMigrateDir(o.Input)
+		}
 	}
 
 	db := o.DB
@@ -63,7 +63,7 @@ func (o *UpOpt) Run() error {
 			}
 		}
 		if !find {
-			fmt.Printf("no migrations\n")
+			logger.Debugf("no migrations\n")
 			return nil
 		}
 	}
@@ -73,16 +73,17 @@ func (o *UpOpt) Run() error {
 		if fl.Ignore {
 			continue
 		}
-		fmt.Printf("start to up migrate: %s %s\n", fl.Seq, fl.Description)
+		logger.Debugf("start to up migrate: %s %s\n", fl.Seq, fl.Description)
 
-		if fl.Ext == "sql" {
+		switch fl.Ext {
+		case "sql":
 			err = ExecSQLMigrate(db, &fl, "up")
-		} else if fl.Ext == "go" {
+		case "go":
 			err = ExecGoMigrate(db, &fl, "up")
 		}
 
 		if err != nil {
-			fmt.Printf("migrate failed, error: %s\n", err.Error())
+			logger.Errorf("migrate failed, error: %s\n", err.Error())
 			break
 		}
 		// 支持回滚
@@ -91,11 +92,11 @@ func (o *UpOpt) Run() error {
 				fl.Seq, fl.Description, fl.Ext)
 			_, err = db.Exec(dbexec)
 			if err != nil {
-				fmt.Printf("migrate %s %s failed, %s\n", fl.Seq, fl.Description, err.Error())
+				logger.Errorf("migrate %s %s failed, %s\n", fl.Seq, fl.Description, err.Error())
 				break
 			}
 		}
-		fmt.Println("successfully!!")
+		logger.Debugf("successfully!!\n")
 		o.Count--
 	}
 	return err

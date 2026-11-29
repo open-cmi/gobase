@@ -8,6 +8,8 @@ import (
 
 	"github.com/open-cmi/gobase/essential/config"
 	"github.com/open-cmi/gobase/essential/logger"
+	"github.com/open-cmi/gobase/essential/migrate"
+	"github.com/open-cmi/gobase/essential/sqldb"
 	"github.com/open-cmi/gobase/essential/cli"
 	"github.com/open-cmi/gobase/essential/webserver"
 	"github.com/open-cmi/gobase/initial"
@@ -62,6 +64,11 @@ func (c *RunCommand) Run() error {
 	err = config.Init(c.ConfigFile)
 	if err != nil {
 		logger.Errorf("config init failed: %s\n", err.Error())
+		return err
+	}
+
+	if err := migrate.NewUpOpt(sqldb.GetDB(), "go", "", 0).Run(); err != nil {
+		logger.Errorf("migrate up failed: %s\n", err.Error())
 		return err
 	}
 

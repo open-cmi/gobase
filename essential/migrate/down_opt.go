@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/jmoiron/sqlx"
+	"github.com/open-cmi/gobase/essential/logger"
 )
 
 // DownOpt down operation
@@ -30,10 +31,9 @@ func (o *DownOpt) Run() error {
 		SetMigrateMode("go")
 	} else {
 		SetMigrateMode("sql")
-	}
-
-	if o.Input != "" {
-		SetMigrateDir(o.Input)
+		if o.Input != "" {
+			SetMigrateDir(o.Input)
+		}
 	}
 
 	db := o.DB
@@ -42,7 +42,7 @@ func (o *DownOpt) Run() error {
 	}
 	migrations := co.GetMigrationList()
 	if len(migrations) == 0 {
-		fmt.Printf("no migration to down\n")
+		logger.Debugf("no migration to down\n")
 		return nil
 	}
 
@@ -52,20 +52,26 @@ func (o *DownOpt) Run() error {
 
 	for idx := len(migrations) - 1; idx >= 0 && o.Count > 0; idx-- {
 		m := migrations[idx]
-		fmt.Printf("start to down migrate: %s %s\n", m.Seq, m.Description)
+		logger.Debugf("start to down migrate: %s %s\n", m.Seq, m.Description)
 
 		var err error
-		if m.Ext == "sql" {
+		switch m.Ext {
+		case "sql":
 			err = ExecSQLMigrate(db, &m, "down")
-		} else if m.Ext == "go" {
+		case "go":
 			err = ExecGoMigrate(db, &m, "down")
 		}
+
 		if err == nil {
 			dbexec := fmt.Sprintf("delete from migrations where seq='%s'", m.Seq)
-			db.Exec(dbexec)
-			fmt.Println("successfully!!")
+			_, err = db.Exec(dbexec)
+			if err != nil {
+				logger.Errorf("delete migrations failed\n")
+			} else {
+				logger.Debugf("successfully!!\n")
+			}
 		} else {
-			fmt.Printf("migrate down failed: %s\n", err.Error())
+			logger.Errorf("migrate down failed: %s\n", err.Error())
 		}
 		o.Count--
 	}
