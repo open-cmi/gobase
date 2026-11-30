@@ -3,6 +3,7 @@
     "level": "debug",
     "path": ""
   },
+  # 支持sqlite3与postgresql模式
   "sqldb": {
     "type": "sqlite3",
     "file": "/tmp/gobase.sqlite3",
@@ -11,11 +12,13 @@
     "database": "test_gobase",
     "user": "postgres"
   },
+  // redis配置
   "rdb": {
     "host": "127.0.0.1",
     "port": 25431,
     "password": "8ik,\u003cKI*"
   },
+  // release模式or debug模式
   "mode": "debug",
   "webserver": {
     "server": [
