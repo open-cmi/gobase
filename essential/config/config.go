@@ -7,8 +7,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/open-cmi/gobase/pkg/confparser"
 	"github.com/open-cmi/gobase/pkg/eyas"
+	"github.com/open-cmi/gobase/pkg/jsonparser"
 )
 
 const (
@@ -17,7 +17,7 @@ const (
 )
 
 var (
-	gConfCtx  *confparser.Context
+	gConfCtx  *jsonparser.Context
 	gConfFile string
 	gMode     = ModeRelease
 )
@@ -85,10 +85,10 @@ func Save() {
 func RegisterConfig(name string, parseFunc func(json.RawMessage) error, saveFunc func() json.RawMessage) error {
 
 	if gConfCtx == nil {
-		gConfCtx = confparser.NewContext()
+		gConfCtx = jsonparser.NewContext()
 	}
 
-	var opt confparser.Option
+	var opt jsonparser.Option
 	opt.Name = name
 	opt.ParseFunc = parseFunc
 	opt.SaveFunc = saveFunc

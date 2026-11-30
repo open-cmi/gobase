@@ -1,4 +1,4 @@
-package confparser
+package jsonparser
 
 import (
 	"encoding/json"

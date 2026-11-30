@@ -1,8 +1,9 @@
-package confparser
+package jsonparser
 
 import (
+	"bufio"
+	"bytes"
 	"encoding/json"
-	"io"
 	"os"
 	"strings"
 )
@@ -29,15 +30,25 @@ func NewParser(file string) *Parser {
 	}
 }
 
-// Load load data from file description
+// Load load data from file description, skipping comment lines starting with #, /, or /*.
 func (p *Parser) Load(v interface{}) error {
 	p.fd.Seek(0, 0)
 
-	content, err := io.ReadAll(p.fd)
-	if err != nil {
+	var buf bytes.Buffer
+	scanner := bufio.NewScanner(p.fd)
+	for scanner.Scan() {
+		line := scanner.Text()
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "/*") {
+			continue
+		}
+		buf.WriteString(line)
+		buf.WriteByte('\n')
+	}
+	if err := scanner.Err(); err != nil {
 		return err
 	}
-	return json.Unmarshal(content, v)
+	return json.Unmarshal(buf.Bytes(), v)
 }
 
 // Save save data to file
