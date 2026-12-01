@@ -2,6 +2,7 @@ package postgresdb
 
 import (
 	"fmt"
+	"net/url"
 
 	_ "github.com/lib/pq"
 
@@ -26,7 +27,14 @@ func PostgresqlInit(conf *Config) (db *sqlx.DB, err error) {
 	password := conf.Password
 	database := conf.Database
 
-	dbstr := fmt.Sprintf("postgres://%s:%s@%s:%d/postgres?sslmode=disable", user, password, host, port)
+	u := &url.URL{
+		Scheme:   "postgres",
+		User:     url.UserPassword(user, password),
+		Host:     fmt.Sprintf("%s:%d", host, port),
+		Path:     "/postgres",
+		RawQuery: "sslmode=disable",
+	}
+	dbstr := u.String()
 	db, err = sqlx.Open("postgres", dbstr)
 	if err != nil {
 		return nil, err
@@ -46,7 +54,8 @@ func PostgresqlInit(conf *Config) (db *sqlx.DB, err error) {
 	}
 	db.Close()
 
-	dbstr = fmt.Sprintf("postgres://%s:%s@%s:%d/%s?sslmode=disable", user, password, host, port, database)
+	u.Path = "/" + database
+	dbstr = u.String()
 	db, err = sqlx.Open("postgres", dbstr)
 	if err != nil {
 		return nil, err
