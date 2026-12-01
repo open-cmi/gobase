@@ -10,7 +10,7 @@ type UserInfo struct {
 	Username string                 `json:"username"`
 	Email    string                 `json:"email"`
 	Role     string                 `json:"role"`
-	Status   int                    `json:"status"`
+	Status   string                 `json:"status"`
 	Extra    map[string]interface{} `json:"extra,omitempty"`
 }
 

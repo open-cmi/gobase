@@ -34,7 +34,7 @@ func TestUserInfo(t *testing.T) {
 			Username: "alice",
 			Email:    "alice@example.com",
 			Role:     "admin",
-			Status:   1,
+			Status:   "online",
 			Extra:    map[string]interface{}{"tenant": "t1"},
 		}
 		SetUserInfo(c, want)
