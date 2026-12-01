@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gorilla/securecookie"
 	"github.com/gorilla/sessions"
@@ -164,7 +165,7 @@ func (m *MemStore) Save(r *http.Request, w http.ResponseWriter, s *sessions.Sess
 		if err != nil {
 			panic(fmt.Errorf("could not serializer memstore value. Encoding to json failed: %v", err))
 		}
-		m.cache.setValue(s.ID, string(serializerValue))
+		m.cache.setValue(s.ID, string(serializerValue), time.Duration(s.Options.MaxAge)*time.Second)
 	}
 	http.SetCookie(w, sessions.NewCookie(s.Name(), cookieValue, s.Options))
 	return nil
@@ -181,5 +182,12 @@ func (m *MemStore) MaxAge(age int) {
 		if sc, ok := codec.(*securecookie.SecureCookie); ok {
 			sc.MaxAge(age)
 		}
+	}
+}
+
+// Close stops the background cleanup goroutine for MemStore.
+func (m *MemStore) Close() {
+	if m.cache != nil {
+		m.cache.close()
 	}
 }

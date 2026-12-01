@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gorilla/sessions"
 )
@@ -160,4 +161,41 @@ func BenchmarkRace(b *testing.B) {
 		go http.Get(s.URL)
 	}
 	wg.Wait()
+}
+
+func TestCacheExpiration(t *testing.T) {
+	c := newCache()
+	defer c.close()
+
+	c.setValue("short", "v1", 20*time.Millisecond)
+	c.setValue("long", "v2", time.Minute)
+
+	if v, ok := c.value("short"); !ok || v != "v1" {
+		t.Fatalf("expected v1 before expiry, got %q, %v", v, ok)
+	}
+
+	time.Sleep(35 * time.Millisecond)
+
+	if v, ok := c.value("short"); ok || v != "" {
+		t.Fatalf("expected expired key to miss, got %q, %v", v, ok)
+	}
+
+	c.setValue("short2", "v3", 10*time.Millisecond)
+	time.Sleep(25 * time.Millisecond)
+	c.cleanupExpired()
+
+	c.mutex.RLock()
+	_, exists := c.data["short2"]
+	_, longExists := c.data["long"]
+	c.mutex.RUnlock()
+
+	if exists {
+		t.Fatal("expected cleanupExpired to remove expired key")
+	}
+	if !longExists {
+		t.Fatal("expected non-expired key to remain")
+	}
+
+	c.close()
+	c.close()
 }

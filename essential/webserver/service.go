@@ -49,10 +49,8 @@ func (s *Service) Error() <-chan error {
 }
 
 func (s *Service) Init() error {
-
-	rbacInstance := GetRBAC()
-	if rbacInstance != nil {
-		rbacInstance.Init(s.Engine)
+	for _, fn := range GetRouters() {
+		fn(s.Engine)
 	}
 
 	s.initNoRoute()
