@@ -3,7 +3,7 @@
     "level": "debug",
     "path": ""
   },
-  # 支持sqlite3与postgresql模式
+  // 支持sqlite3与postgresql模式
   "sqldb": {
     "type": "sqlite3",
     "file": "/tmp/gobase.sqlite3",
