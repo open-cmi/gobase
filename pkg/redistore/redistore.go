@@ -6,6 +6,7 @@ package redistore
 
 import (
 	"bytes"
+	"encoding/base32"
 	"encoding/gob"
 	"encoding/json"
 	"errors"
@@ -15,7 +16,7 @@ import (
 	"time"
 
 	"github.com/gomodule/redigo/redis"
-	"github.com/google/uuid"
+	"github.com/gorilla/securecookie"
 	"github.com/gorilla/sessions"
 )
 
@@ -83,10 +84,10 @@ func (s GobSerializer) Deserialize(d []byte, ss *sessions.Session) error {
 // RediStore stores sessions in a redis backend.
 type RediStore struct {
 	Pool          *redis.Pool
+	Codecs        []securecookie.Codec
 	Options       *sessions.Options // default configuration
 	DefaultMaxAge int               // default Redis TTL for a MaxAge == 0 session
 	maxLength     int
-	keyPrefix     string
 	serializer    SessionSerializer
 }
 
@@ -102,11 +103,6 @@ func (s *RediStore) SetMaxLength(l int) {
 	}
 }
 
-// SetKeyPrefix set the prefix
-func (s *RediStore) SetKeyPrefix(p string) {
-	s.keyPrefix = p
-}
-
 // SetSerializer sets the serializer
 func (s *RediStore) SetSerializer(ss SessionSerializer) {
 	s.serializer = ss
@@ -116,13 +112,19 @@ func (s *RediStore) SetSerializer(ss SessionSerializer) {
 // both in database and a browser. This is to change session storage configuration.
 // If you want just to remove session use your session `s` object and change it's
 // `Options.MaxAge` to -1, as specified in
-//    http://godoc.org/github.com/gorilla/sessions#Options
+//
+//	http://godoc.org/github.com/gorilla/sessions#Options
 //
 // Default is the one provided by this package value - `sessionExpire`.
 // Set it to 0 for no restriction.
 // use this function to change `MaxAge` value.
 func (s *RediStore) SetMaxAge(v int) {
 	s.Options.MaxAge = v
+	for _, codec := range s.Codecs {
+		if sc, ok := codec.(*securecookie.SecureCookie); ok {
+			sc.MaxAge(v)
+		}
+	}
 }
 
 func dial(network, address, password string) (redis.Conn, error) {
@@ -185,18 +187,22 @@ func NewRediStoreWithDB(size int, network, address, password, DB string, keyPair
 
 // NewRediStoreWithPool instantiates a RediStore with a *redis.Pool passed in.
 func NewRediStoreWithPool(pool *redis.Pool, keyPairs ...[]byte) (*RediStore, error) {
+	if len(keyPairs) == 0 {
+		keyPairs = [][]byte{[]byte("redistore"), []byte("enckey12341234567890123456789012")}
+	}
 	rs := &RediStore{
 		// http://godoc.org/github.com/gomodule/redigo/redis#Pool
-		Pool: pool,
+		Pool:   pool,
+		Codecs: securecookie.CodecsFromPairs(keyPairs...),
 		Options: &sessions.Options{
 			Path:   "/",
 			MaxAge: sessionExpire,
 		},
 		DefaultMaxAge: 60 * 20, // 20 minutes seems like a reasonable default
 		maxLength:     4096,
-		keyPrefix:     "session_",
 		serializer:    GobSerializer{},
 	}
+	rs.SetMaxAge(rs.Options.MaxAge)
 	_, err := rs.ping()
 	return rs, err
 }
@@ -225,19 +231,16 @@ func (s *RediStore) New(r *http.Request, name string) (*sessions.Session, error)
 	session.IsNew = true
 
 	cookie, err := r.Cookie(name)
-	if err == nil {
-		sessionid := strings.TrimPrefix(cookie.String(), name+"="+s.keyPrefix)
-
-		// verify id
-		uid, err := uuid.Parse(sessionid)
-		if err != nil {
-			uid = uuid.New()
-			session.ID = uid.String()
-		}
-		session.ID = sessionid
-		ok, err := s.load(session)
-		session.IsNew = !(err == nil && ok) // not new if no error and data available
+	if err != nil {
+		return session, nil
 	}
+
+	if err = securecookie.DecodeMulti(name, cookie.Value, &session.ID, s.Codecs...); err != nil {
+		return session, err
+	}
+
+	ok, err := s.load(session)
+	session.IsNew = !(err == nil && ok) // not new if no error and data available
 	return session, err
 }
 
@@ -251,13 +254,16 @@ func (s *RediStore) Save(r *http.Request, w http.ResponseWriter, session *sessio
 		http.SetCookie(w, sessions.NewCookie(session.Name(), "", session.Options))
 	} else {
 		if session.ID == "" {
-			uid := uuid.New()
-			session.ID = uid.String()
+			session.ID = strings.TrimRight(base32.StdEncoding.EncodeToString(securecookie.GenerateRandomKey(32)), "=")
 		}
 		if err := s.save(session); err != nil {
 			return err
 		}
-		cookie := sessions.NewCookie(session.Name(), s.keyPrefix+session.ID, session.Options)
+		encoded, err := securecookie.EncodeMulti(session.Name(), session.ID, s.Codecs...)
+		if err != nil {
+			return err
+		}
+		cookie := sessions.NewCookie(session.Name(), encoded, session.Options)
 		http.SetCookie(w, cookie)
 	}
 	return nil
@@ -270,7 +276,7 @@ func (s *RediStore) Save(r *http.Request, w http.ResponseWriter, session *sessio
 func (s *RediStore) Delete(r *http.Request, w http.ResponseWriter, session *sessions.Session) error {
 	conn := s.Pool.Get()
 	defer conn.Close()
-	if _, err := conn.Do("DEL", s.keyPrefix+session.ID); err != nil {
+	if _, err := conn.Do("DEL", session.ID); err != nil {
 		return err
 	}
 	// Set cookie to expire.
@@ -313,7 +319,7 @@ func (s *RediStore) save(session *sessions.Session) error {
 	if age == 0 {
 		age = s.DefaultMaxAge
 	}
-	_, err = conn.Do("SETEX", s.keyPrefix+session.ID, age, b)
+	_, err = conn.Do("SETEX", session.ID, age, b)
 	return err
 }
 
@@ -325,7 +331,7 @@ func (s *RediStore) load(session *sessions.Session) (bool, error) {
 	if err := conn.Err(); err != nil {
 		return false, err
 	}
-	data, err := conn.Do("GET", s.keyPrefix+session.ID)
+	data, err := conn.Do("GET", session.ID)
 	if err != nil {
 		return false, err
 	}
@@ -343,7 +349,7 @@ func (s *RediStore) load(session *sessions.Session) (bool, error) {
 func (s *RediStore) delete(session *sessions.Session) error {
 	conn := s.Pool.Get()
 	defer conn.Close()
-	if _, err := conn.Do("DEL", s.keyPrefix+session.ID); err != nil {
+	if _, err := conn.Do("DEL", session.ID); err != nil {
 		return err
 	}
 	return nil
