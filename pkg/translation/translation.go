@@ -49,6 +49,9 @@ func InitTransDict(content string) (*Dictionary, error) {
 	}
 
 	for _, item := range m.Messages {
+		if item.Translation == "" {
+			continue
+		}
 		if len(item.PlaceHolders) != 0 {
 			for _, ph := range item.PlaceHolders {
 				item.Translation = strings.Replace(item.Translation, fmt.Sprintf("{%s}", ph.ID), ph.String, 1)
