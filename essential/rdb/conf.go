@@ -35,7 +35,5 @@ func Save() json.RawMessage {
 }
 
 func init() {
-	gConf.Host = "127.0.0.1"
-	gConf.Port = 25431
 	config.RegisterConfig("rdb", Parse, Save)
 }

@@ -21,6 +21,10 @@ var gClientPool map[int]*Client = make(map[int]*Client)
 
 // GetClient get client
 func GetClient(dbIndex int) *Client {
+	if gConf.Host == "" || gConf.Port == 0 {
+		return nil
+	}
+
 	if dbIndex < 0 || dbIndex > 15 {
 		logger.Errorf("dbIndex should be between 0 and 15\n")
 		return nil
