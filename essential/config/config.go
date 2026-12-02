@@ -67,9 +67,8 @@ func ResolveConfigFile() (string, error) {
 		if fi, err := os.Stat(defaultConfig); err == nil && !fi.IsDir() {
 			return defaultConfig, nil
 		}
-		return "", fmt.Errorf("config file must not be empty (default %s not found)", defaultConfig)
 	}
-	return "", errors.New("config file must not be empty")
+	return "", errors.New("default config file not found")
 }
 
 // Init config init
