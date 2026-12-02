@@ -2,13 +2,13 @@ package down
 
 import (
 	"flag"
-	"fmt"
 	"os"
 
+	"github.com/open-cmi/gobase/essential/cli"
 	"github.com/open-cmi/gobase/essential/config"
+	"github.com/open-cmi/gobase/essential/logger"
 	"github.com/open-cmi/gobase/essential/migrate"
 	"github.com/open-cmi/gobase/essential/sqldb"
-	"github.com/open-cmi/gobase/essential/cli"
 )
 
 type DownCommand struct {
@@ -36,17 +36,20 @@ func (c *DownCommand) Run() error {
 		return err
 	}
 
-	configfile, err = config.ResolveConfigFile(configfile)
-	if err != nil {
-		downCmd.Usage()
-		return err
+	if configfile == "" {
+		configfile, err = config.ResolveConfigFile()
+		if err != nil {
+			downCmd.Usage()
+			return err
+		}
 	}
 
 	err = config.Init(configfile)
 	if err != nil {
-		fmt.Printf("init config failed: %s\n", err.Error())
+		logger.Errorf("init config failed: %s\n", err.Error())
 		return err
 	}
+
 	downopt := migrate.NewDownOpt(sqldb.GetDB(), format, input, count)
 	err = downopt.Run()
 	return err

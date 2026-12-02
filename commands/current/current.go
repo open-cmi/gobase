@@ -2,13 +2,13 @@ package current
 
 import (
 	"flag"
-	"fmt"
 	"os"
 
+	"github.com/open-cmi/gobase/essential/cli"
 	"github.com/open-cmi/gobase/essential/config"
+	"github.com/open-cmi/gobase/essential/logger"
 	"github.com/open-cmi/gobase/essential/migrate"
 	"github.com/open-cmi/gobase/essential/sqldb"
-	"github.com/open-cmi/gobase/essential/cli"
 )
 
 type CurrentCommand struct {
@@ -28,15 +28,18 @@ func (c *CurrentCommand) Run() error {
 	if err != nil {
 		return err
 	}
-	configfile, err = config.ResolveConfigFile(configfile)
-	if err != nil {
-		currentCmd.Usage()
-		return err
+
+	if configfile == "" {
+		configfile, err = config.ResolveConfigFile()
+		if err != nil {
+			currentCmd.Usage()
+			return err
+		}
 	}
 
 	err = config.Init(configfile)
 	if err != nil {
-		fmt.Printf("init config failed: %s\n", err.Error())
+		logger.Errorf("init config failed: %s\n", err.Error())
 		return err
 	}
 

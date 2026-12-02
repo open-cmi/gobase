@@ -54,10 +54,13 @@ func saveMode() json.RawMessage {
 
 // ResolveConfigFile returns configfile if non-empty, or falls back to
 // filepath.Join(eyas.GetConfDir(), "config.json") when it exists.
-func ResolveConfigFile(configfile string) (string, error) {
-	if configfile != "" {
-		return configfile, nil
+func ResolveConfigFile() (string, error) {
+	curDir := eyas.Getwd()
+	defaultConfig := filepath.Join(curDir, "config.json")
+	if fi, err := os.Stat(defaultConfig); err == nil && !fi.IsDir() {
+		return defaultConfig, nil
 	}
+
 	confDir := eyas.GetConfDir()
 	if confDir != "" {
 		defaultConfig := filepath.Join(confDir, "config.json")
@@ -71,6 +74,11 @@ func ResolveConfigFile(configfile string) (string, error) {
 
 // Init config init
 func Init(configfile string) error {
+	_, err := os.Stat(configfile)
+	if err != nil {
+		return err
+	}
+
 	return gConfCtx.Load(configfile)
 }
 

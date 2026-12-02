@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/open-cmi/gobase/essential/cli"
 	"github.com/open-cmi/gobase/essential/config"
 	"github.com/open-cmi/gobase/essential/migrate"
 	"github.com/open-cmi/gobase/essential/sqldb"
-	"github.com/open-cmi/gobase/essential/cli"
 )
 
 type UpCommand struct {
@@ -35,10 +35,12 @@ func (c *UpCommand) Run() error {
 		return err
 	}
 
-	configfile, err = config.ResolveConfigFile(configfile)
-	if err != nil {
-		upCmd.Usage()
-		return err
+	if configfile == "" {
+		configfile, err = config.ResolveConfigFile()
+		if err != nil {
+			upCmd.Usage()
+			return err
+		}
 	}
 
 	err = config.Init(configfile)

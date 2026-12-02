@@ -49,18 +49,20 @@ func (c *RunCommand) Synopsis() string {
 func (c *RunCommand) Run() error {
 
 	runCmd := flag.NewFlagSet("run", flag.ExitOnError)
-	runCmd.StringVar(&configFile, "config", "config.json", "config file")
-	runCmd.StringVar(&configFile, "c", "config.json", "config file (shorthand)")
+	runCmd.StringVar(&configFile, "config", "", "config file")
+	runCmd.StringVar(&configFile, "c", "", "config file (shorthand)")
 
 	err := runCmd.Parse(os.Args[2:])
 	if err != nil {
 		return err
 	}
 
-	configFile, err = config.ResolveConfigFile(configFile)
-	if err != nil {
-		runCmd.Usage()
-		return err
+	if configFile == "" {
+		configFile, err = config.ResolveConfigFile()
+		if err != nil {
+			runCmd.Usage()
+			return err
+		}
 	}
 
 	err = config.Init(configFile)
