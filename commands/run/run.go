@@ -6,17 +6,18 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/open-cmi/gobase/essential/cli"
 	"github.com/open-cmi/gobase/essential/config"
 	"github.com/open-cmi/gobase/essential/logger"
 	"github.com/open-cmi/gobase/essential/migrate"
 	"github.com/open-cmi/gobase/essential/sqldb"
-	"github.com/open-cmi/gobase/essential/cli"
 	"github.com/open-cmi/gobase/essential/webserver"
 	"github.com/open-cmi/gobase/initial"
 )
 
+var configFile string
+
 type RunCommand struct {
-	ConfigFile string
 }
 
 func Wait() error {
@@ -48,20 +49,21 @@ func (c *RunCommand) Synopsis() string {
 func (c *RunCommand) Run() error {
 
 	runCmd := flag.NewFlagSet("run", flag.ExitOnError)
-	runCmd.StringVar(&c.ConfigFile, "config", c.ConfigFile, "config file")
-	runCmd.StringVar(&c.ConfigFile, "c", c.ConfigFile, "config file (shorthand)")
+	runCmd.StringVar(&configFile, "config", "config.json", "config file")
+	runCmd.StringVar(&configFile, "c", "config.json", "config file (shorthand)")
 
 	err := runCmd.Parse(os.Args[2:])
 	if err != nil {
 		return err
 	}
-	c.ConfigFile, err = config.ResolveConfigFile(c.ConfigFile)
+
+	configFile, err = config.ResolveConfigFile(configFile)
 	if err != nil {
 		runCmd.Usage()
 		return err
 	}
 
-	err = config.Init(c.ConfigFile)
+	err = config.Init(configFile)
 	if err != nil {
 		logger.Errorf("config init failed: %s\n", err.Error())
 		return err
