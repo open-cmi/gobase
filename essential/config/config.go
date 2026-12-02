@@ -17,9 +17,8 @@ const (
 )
 
 var (
-	gConfCtx  *jsonparser.Context
-	gConfFile string
-	gMode     = ModeRelease
+	gConfCtx *jsonparser.Context
+	gMode    = ModeRelease
 )
 
 // GetMode returns the global runtime mode ("debug" or "release").
@@ -93,10 +92,6 @@ func RegisterConfig(name string, parseFunc func(json.RawMessage) error, saveFunc
 	opt.ParseFunc = parseFunc
 	opt.SaveFunc = saveFunc
 	return gConfCtx.Register(&opt)
-}
-
-func SetConfigFile(configFile string) {
-	gConfFile = configFile
 }
 
 func init() {
