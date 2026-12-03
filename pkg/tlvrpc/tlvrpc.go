@@ -404,8 +404,11 @@ func (c *Client) maintainConnection() {
 				c.tryConnect()
 			} else if c.cfg.PingInterval > 0 && idle >= c.cfg.PingInterval {
 				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-				_ = c.ping(ctx)
+				err := c.ping(ctx)
 				cancel()
+				if err != nil {
+					c.closeConn(err)
+				}
 			}
 		}
 	}

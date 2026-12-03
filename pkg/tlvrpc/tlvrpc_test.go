@@ -172,3 +172,66 @@ func TestServerBidirectional(t *testing.T) {
 		t.Fatalf("heartbeat ping failed: %v", err)
 	}
 }
+
+func TestPingTimeoutReconnectsAndCallsOnConnected(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	var connsMu sync.Mutex
+	var conns []net.Conn
+	defer func() {
+		connsMu.Lock()
+		for _, c := range conns {
+			_ = c.Close()
+		}
+		connsMu.Unlock()
+	}()
+
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			connsMu.Lock()
+			conns = append(conns, c)
+			connsMu.Unlock()
+			// Drain incoming bytes without replying to FlagPing so the first
+			// connection simulates a hung/half-open peer.
+			go func(conn net.Conn) {
+				buf := make([]byte, 256)
+				for {
+					if _, err := conn.Read(buf); err != nil {
+						return
+					}
+				}
+			}(c)
+		}
+	}()
+
+	connectedCh := make(chan struct{}, 4)
+	cli := NewClient(Config{
+		Address:      ln.Addr().String(),
+		PingInterval: 100 * time.Millisecond,
+		OnConnected: func() {
+			connectedCh <- struct{}{}
+		},
+	})
+	cli.Start()
+	defer cli.Close()
+
+	select {
+	case <-connectedCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timeout waiting for initial OnConnected")
+	}
+
+	select {
+	case <-connectedCh:
+	case <-time.After(6 * time.Second):
+		t.Fatal("timeout waiting for reconnect OnConnected after ping timeout")
+	}
+}
