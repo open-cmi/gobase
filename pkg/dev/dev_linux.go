@@ -1,13 +1,18 @@
 package dev
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
+	"syscall"
 )
 
-func GetDeviceIDFromDisk() string {
+// GetDeviceIDFromDiskLegacy is the previous CLI-based (df/lsblk/blkid) implementation.
+// Deprecated: Use GetDeviceIDFromDisk instead.
+func GetDeviceIDFromDiskLegacy() string {
 	execPath, err := os.Executable()
 	if err != nil {
 		return ""
@@ -94,6 +99,17 @@ func GetDeviceID() string {
 	return GetDeviceIDFromFile()
 }
 
+// GetDeviceIDLegacy uses the legacy CLI-based disk lookup before falling back to file.
+// Deprecated: Use GetDeviceID instead.
+func GetDeviceIDLegacy() string {
+	id := GetDeviceIDFromDiskLegacy()
+	if id != "" {
+		return id
+	}
+
+	return GetDeviceIDFromFile()
+}
+
 // weak device id, file is ok
 func GetDevID() string {
 	id := GetDeviceIDFromFile()
@@ -102,4 +118,115 @@ func GetDevID() string {
 	}
 
 	return GetDeviceIDFromDisk()
+}
+
+// GetDeviceIDFromDisk returns the filesystem UUID of the partition holding the
+// current executable using pure-Go lookups (/proc/self/mountinfo, /dev/disk/by-uuid,
+// and /run/udev/data).
+func GetDeviceIDFromDisk() string {
+	execPath, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	resolvedExec, err := filepath.EvalSymlinks(execPath)
+	if err != nil {
+		resolvedExec = execPath
+	}
+
+	info, err := os.Stat(resolvedExec)
+	if err != nil {
+		return ""
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return ""
+	}
+
+	major := linuxMajor(uint64(st.Dev))
+	minor := linuxMinor(uint64(st.Dev))
+	devID := fmt.Sprintf("%d:%d", major, minor)
+
+	data, err := os.ReadFile("/proc/self/mountinfo")
+	if err != nil {
+		return ""
+	}
+
+	mountSource := parseMountInfoForDev(string(data), devID, resolvedExec)
+	if strings.HasPrefix(mountSource, "/dev/disk/by-uuid/") {
+		if _, err := os.Stat(mountSource); err == nil {
+			if name := filepath.Base(mountSource); name != "" && name != "." && name != "/" {
+				return name
+			}
+		}
+	}
+
+	realDev, blockRdev := resolveBlockDevice(mountSource, major, minor)
+	if realDev == "" && blockRdev == 0 {
+		return ""
+	}
+
+	return findUUIDByBlockDevice(realDev, blockRdev)
+}
+
+func resolveBlockDevice(mountSource string, major, minor uint32) (string, uint64) {
+	var realDev string
+	if mountSource != "" && mountSource != "/dev/root" {
+		if resolved, err := filepath.EvalSymlinks(mountSource); err == nil {
+			realDev = resolved
+		}
+	}
+
+	if realDev == "" && major != 0 {
+		sysBlock := fmt.Sprintf("/sys/dev/block/%d:%d", major, minor)
+		if sysPath, err := filepath.EvalSymlinks(sysBlock); err == nil {
+			devCandidate := filepath.Join("/dev", filepath.Base(sysPath))
+			if resolved, err := filepath.EvalSymlinks(devCandidate); err == nil {
+				realDev = resolved
+			}
+		}
+	}
+
+	if realDev == "" {
+		return "", 0
+	}
+
+	var blockRdev uint64
+	if devInfo, err := os.Stat(realDev); err == nil {
+		if devSt, ok := devInfo.Sys().(*syscall.Stat_t); ok {
+			blockRdev = uint64(devSt.Rdev)
+		}
+	}
+	return realDev, blockRdev
+}
+
+func findUUIDByBlockDevice(realDev string, blockRdev uint64) string {
+	const byUUIDDir = "/dev/disk/by-uuid"
+	if entries, err := os.ReadDir(byUUIDDir); err == nil {
+		for _, entry := range entries {
+			p := filepath.Join(byUUIDDir, entry.Name())
+			if blockRdev != 0 {
+				if info, err := os.Stat(p); err == nil {
+					if st, ok := info.Sys().(*syscall.Stat_t); ok && uint64(st.Rdev) == blockRdev {
+						return entry.Name()
+					}
+				}
+			}
+			if realDev != "" {
+				if resolved, err := filepath.EvalSymlinks(p); err == nil && resolved == realDev {
+					return entry.Name()
+				}
+			}
+		}
+	}
+
+	if blockRdev != 0 {
+		udevPath := fmt.Sprintf("/run/udev/data/b%d:%d", linuxMajor(blockRdev), linuxMinor(blockRdev))
+		if data, err := os.ReadFile(udevPath); err == nil {
+			if uuid := parseUdevDataUUID(string(data)); uuid != "" {
+				return uuid
+			}
+		}
+	}
+
+	return ""
 }

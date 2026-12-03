@@ -91,3 +91,9 @@ func GetDevID() string {
 	}
 	return deviceID
 }
+
+// GetDeviceIDLegacy delegates to GetDeviceID on Darwin.
+// Deprecated: Use GetDeviceID instead.
+func GetDeviceIDLegacy() string {
+	return GetDeviceID()
+}
