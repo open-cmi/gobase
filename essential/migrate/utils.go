@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 
 	"github.com/jmoiron/sqlx"
@@ -28,62 +27,82 @@ func SetMigrateDir(dir string) {
 	MigrateDir = dir
 }
 
-// ExecSQLMigrate exec sql mod
-func ExecSQLMigrate(db *sqlx.DB, si *SeqInfo, updown string) (err error) {
+func readSQLMigrateFile(si *SeqInfo, updown string) (string, error) {
 	sqlfile := si.Seq + "_" + si.Description + "." + updown + "." + si.Ext
 	sqlfilepath := filepath.Join(MigrateDir, sqlfile)
 
-	_, err = os.Stat(sqlfilepath)
-	if err != nil {
-		return fmt.Errorf("migrate file %s is not existing", sqlfilepath)
+	if _, err := os.Stat(sqlfilepath); err != nil {
+		return "", fmt.Errorf("migrate file %s is not existing", sqlfilepath)
 	}
 
-	// exec file content
 	f, err := os.Open(sqlfilepath)
 	if err != nil {
-		return fmt.Errorf("open %s failed", sqlfilepath)
+		return "", fmt.Errorf("open %s failed", sqlfilepath)
 	}
 	defer f.Close()
 
 	sqlContent, err := io.ReadAll(f)
 	if err != nil {
-		errmsg := fmt.Sprintf("read %s failed\n", sqlfilepath)
-		return errors.New(errmsg)
+		return "", fmt.Errorf("read %s failed", sqlfilepath)
 	}
+	return string(sqlContent), nil
+}
 
-	arr := strings.SplitAfter(string(sqlContent), ";")
+func execSQLStatements(exec sqlx.Execer, sqlContent string) error {
+	arr := strings.SplitAfter(sqlContent, ";")
 	for _, sentence := range arr {
 		if strings.TrimSpace(sentence) == "" {
 			continue
 		}
-		_, err = db.Exec(sentence)
-		if err != nil {
-			errmsg := fmt.Sprintf("migrate failed %s\n", err.Error())
-			return errors.New(errmsg)
+		if _, err := exec.Exec(sentence); err != nil {
+			return fmt.Errorf("migrate failed %s", err.Error())
 		}
 	}
-	return
+	return nil
+}
+
+// ExecSQLMigrate exec sql mod
+func ExecSQLMigrate(db *sqlx.DB, si *SeqInfo, updown string) error {
+	sqlContent, err := readSQLMigrateFile(si, updown)
+	if err != nil {
+		return err
+	}
+	return execSQLStatements(db, sqlContent)
+}
+
+func execSQLMigrateWithTx(db *sqlx.DB, si *SeqInfo, updown string, recordFn func(exec sqlx.Execer) error) error {
+	sqlContent, err := readSQLMigrateFile(si, updown)
+	if err != nil {
+		return err
+	}
+	tx, err := db.Beginx()
+	if err != nil {
+		return err
+	}
+	if err := execSQLStatements(tx, sqlContent); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	if recordFn != nil {
+		if err := recordFn(tx); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // ExecGoMigrate exec go migrate
-func ExecGoMigrate(db *sqlx.DB, si *SeqInfo, updown string) (err error) {
+func ExecGoMigrate(db *sqlx.DB, si *SeqInfo, updown string) error {
 	if si == nil || si.Instance == nil {
 		return errors.New("go migrate instance is nil")
 	}
-	ref := reflect.ValueOf(si.Instance)
-	var fun reflect.Value
-	if updown == "up" {
-		fun = ref.MethodByName("Up")
-	} else if updown == "down" {
-		fun = ref.MethodByName("Down")
+	switch updown {
+	case "up":
+		return si.Instance.Up(db)
+	case "down":
+		return si.Instance.Down(db)
+	default:
+		return fmt.Errorf("unknown migrate direction: %s", updown)
 	}
-	if !fun.IsValid() {
-		return fmt.Errorf("go migrate method %s not found on seq %s", updown, si.Seq)
-	}
-	var params []reflect.Value = []reflect.Value{reflect.ValueOf(db)}
-	retlist := fun.Call(params)
-	if len(retlist) > 0 && retlist[0].Interface() != nil {
-		return retlist[0].Interface().(error)
-	}
-	return nil
 }

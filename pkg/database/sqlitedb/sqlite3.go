@@ -10,10 +10,7 @@ import (
 )
 
 type Config struct {
-	File     string
-	User     string
-	Password string
-	Database string
+	File string
 }
 
 // SQLite3Init init

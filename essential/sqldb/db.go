@@ -74,9 +74,6 @@ func Parse(raw json.RawMessage) error {
 	case "sqlite3":
 		var dbconf sqlitedb.Config
 		dbconf.File = gConf.File
-		dbconf.User = gConf.User
-		dbconf.Password = gConf.Password
-		dbconf.Database = gConf.Database
 
 		dbi, err := sqlitedb.SQLite3Init(&dbconf)
 		if err != nil {

@@ -1,6 +1,7 @@
 package migrate
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/jmoiron/sqlx"
@@ -18,7 +19,7 @@ func NewCurrentOpt(db *sqlx.DB) *CurrentOpt {
 }
 
 // GetInstanceFromSeq get instance from seq
-func GetInstanceFromSeq(seq string) interface{} {
+func GetInstanceFromSeq(seq string) DBMigration {
 	for _, ins := range GoMigrationList {
 		if ins.Seq == seq {
 			return ins.Instance
@@ -27,31 +28,36 @@ func GetInstanceFromSeq(seq string) interface{} {
 	return nil
 }
 
-// GetMigrationList get migration list
-func (o *CurrentOpt) GetMigrationList() (migrations []SeqInfo) {
-	db := o.DB
-	dbquery := `select * from migrations order by seq asc`
-	r, err := db.Query(dbquery)
+func ensureMigrationsTable(db *sqlx.DB) error {
+	if db == nil {
+		return errors.New("database is nil")
+	}
+	initSQL := `CREATE TABLE IF NOT EXISTS migrations (
+		seq varchar(14) UNIQUE NOT NULL,
+		description varchar(100) NOT NULL default '',
+		ext varchar(100) NOT NULL default 'sql'
+	)`
+	_, err := db.Exec(initSQL)
+	return err
+}
+
+func (o *CurrentOpt) getMigrationListWithError() ([]SeqInfo, error) {
+	if err := ensureMigrationsTable(o.DB); err != nil {
+		return nil, err
+	}
+
+	dbquery := `select seq, description, ext from migrations order by seq asc`
+	r, err := o.DB.Query(dbquery)
 	if err != nil {
-		// select error , init table
-		var init string = `CREATE TABLE IF NOT EXISTS migrations (
-							seq varchar(14) UNIQUE NOT NULL,
-							description varchar(100) NOT NULL default '',
-							ext varchar(100) NOT NULL default 'sql'
-							)`
-		_, err = db.Exec(init)
-		if err != nil {
-			fmt.Println("init migrations table failed")
-		}
-		return
+		return nil, err
 	}
 	defer r.Close()
 
+	var migrations []SeqInfo
 	for r.Next() {
 		var row SeqInfo
-		err = r.Scan(&row.Seq, &row.Description, &row.Ext)
-		if err != nil {
-			break
+		if err := r.Scan(&row.Seq, &row.Description, &row.Ext); err != nil {
+			return nil, err
 		}
 		if row.Ext == "go" {
 			row.Instance = GetInstanceFromSeq(row.Seq)
@@ -61,13 +67,28 @@ func (o *CurrentOpt) GetMigrationList() (migrations []SeqInfo) {
 		}
 		migrations = append(migrations, row)
 	}
-	return migrations
+	if err := r.Err(); err != nil {
+		return nil, err
+	}
+	return migrations, nil
+}
+
+// GetMigrationList get migration list
+func (o *CurrentOpt) GetMigrationList() (migrations []SeqInfo) {
+	list, err := o.getMigrationListWithError()
+	if err != nil {
+		fmt.Printf("get migrations failed: %s\n", err.Error())
+		return nil
+	}
+	return list
 }
 
 // Run run
 func (o *CurrentOpt) Run() error {
-
-	migrations := o.GetMigrationList()
+	migrations, err := o.getMigrationListWithError()
+	if err != nil {
+		return err
+	}
 	if len(migrations) == 0 {
 		fmt.Printf("no migrations\n")
 		return nil

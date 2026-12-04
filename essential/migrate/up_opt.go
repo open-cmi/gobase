@@ -1,7 +1,7 @@
 package migrate
 
 import (
-	"strings"
+	"fmt"
 
 	"github.com/jmoiron/sqlx"
 	"github.com/open-cmi/gobase/essential/logger"
@@ -26,7 +26,6 @@ func NewUpOpt(db *sqlx.DB, format string, input string, count int) *UpOpt {
 
 // Run up operation run
 func (o *UpOpt) Run() error {
-
 	if o.Format == "" || o.Format == "go" {
 		SetMigrateMode("go")
 	} else {
@@ -36,66 +35,69 @@ func (o *UpOpt) Run() error {
 		}
 	}
 
+	release, err := acquireMigrateLock(o.DB)
+	if err != nil {
+		return err
+	}
+	defer release()
+
 	db := o.DB
 	co := &CurrentOpt{
 		DB: o.DB,
 	}
-	migrations := co.GetMigrationList()
+	migrations, err := co.getMigrationListWithError()
+	if err != nil {
+		return err
+	}
+
+	applied := make(map[string]bool, len(migrations))
+	for _, m := range migrations {
+		applied[m.Seq] = true
+	}
 
 	lo := &ListOpt{}
 	filelist := lo.GetMigrationList()
 
-	if o.Count == 0 {
-		o.Count = len(filelist)
+	limit := o.Count
+	if limit <= 0 {
+		limit = len(filelist)
 	}
 
-	// find start index
-	startIndex := 0
-	if len(migrations) != 0 {
-		var find bool
-		latest := migrations[len(migrations)-1]
-		for idx, fm := range filelist {
-			if strings.Compare(latest.Seq, fm.Seq) < 0 {
-				startIndex = idx
-				find = true
-				break
-			}
-		}
-		if !find {
-			logger.Debugf("no migrations\n")
-			return nil
-		}
-	}
-	var err error
-	for idx := startIndex; idx < len(filelist) && o.Count > 0; idx++ {
+	ran := 0
+	for idx := 0; idx < len(filelist) && ran < limit; idx++ {
 		fl := filelist[idx]
-		if fl.Ignore {
+		if fl.Ignore || applied[fl.Seq] {
 			continue
 		}
 		logger.Debugf("start to up migrate: %s %s\n", fl.Seq, fl.Description)
 
+		recordFn := func(exec sqlx.Execer) error {
+			if fl.AlterOpertion {
+				return nil
+			}
+			dbexec := db.Rebind("INSERT INTO migrations(seq, description, ext) VALUES(?, ?, ?)")
+			_, execErr := exec.Exec(dbexec, fl.Seq, fl.Description, fl.Ext)
+			return execErr
+		}
+
 		switch fl.Ext {
 		case "sql":
-			err = ExecSQLMigrate(db, &fl, "up")
+			err = execSQLMigrateWithTx(db, &fl, "up", recordFn)
 		case "go":
-			err = ExecGoMigrate(db, &fl, "up")
+			if err = ExecGoMigrate(db, &fl, "up"); err == nil {
+				err = recordFn(db)
+			}
+		default:
+			err = fmt.Errorf("unsupported migration ext: %s", fl.Ext)
 		}
 
 		if err != nil {
-			logger.Errorf("migrate failed, error: %s\n", err.Error())
-			break
+			logger.Errorf("migrate %s %s failed, error: %s\n", fl.Seq, fl.Description, err.Error())
+			return err
 		}
-		// 支持回滚
-		if !fl.AlterOpertion {
-			dbexec := db.Rebind("INSERT INTO migrations(seq, description, ext) VALUES(?, ?, ?)")
-			_, err = db.Exec(dbexec, fl.Seq, fl.Description, fl.Ext)
-			if err != nil {
-				logger.Errorf("migrate %s %s failed, %s\n", fl.Seq, fl.Description, err.Error())
-				break
-			}
-		}
+
 		logger.Debugf("successfully!!\n")
-		o.Count--
+		ran++
 	}
-	return err
+	return nil
 }

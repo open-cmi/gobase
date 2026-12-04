@@ -1,3 +1,6 @@
+// Package translation provides legacy gotext JSON dictionary loading.
+//
+// Deprecated: Use github.com/open-cmi/gobase/essential/i18n.RegisterFS instead.
 package translation
 
 import (
@@ -37,6 +40,9 @@ func (d *Dictionary) Lookup(key string) (data string, ok bool) {
 	return fmt.Sprintf("\x02%s", trans), true
 }
 
+// InitTransDict parses a legacy gotext JSON string into a Dictionary.
+//
+// Deprecated: Use github.com/open-cmi/gobase/essential/i18n.RegisterFS instead.
 func InitTransDict(content string) (*Dictionary, error) {
 	d := &Dictionary{
 		trans: make(map[string]string),

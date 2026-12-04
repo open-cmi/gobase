@@ -1,6 +1,8 @@
 package migrate
 
 import (
+	"fmt"
+
 	"github.com/jmoiron/sqlx"
 	"github.com/open-cmi/gobase/essential/logger"
 )
@@ -16,15 +18,14 @@ type DownOpt struct {
 func NewDownOpt(db *sqlx.DB, format string, input string, count int) *DownOpt {
 	return &DownOpt{
 		DB:     db,
-		Format: format,
 		Input:  input,
+		Format: format,
 		Count:  count,
 	}
 }
 
 // Run down operation
 func (o *DownOpt) Run() error {
-
 	if o.Format == "" || o.Format == "go" {
 		SetMigrateMode("go")
 	} else {
@@ -34,45 +35,57 @@ func (o *DownOpt) Run() error {
 		}
 	}
 
+	release, err := acquireMigrateLock(o.DB)
+	if err != nil {
+		return err
+	}
+	defer release()
+
 	db := o.DB
 	co := &CurrentOpt{
 		DB: db,
 	}
-	migrations := co.GetMigrationList()
+	migrations, err := co.getMigrationListWithError()
+	if err != nil {
+		return err
+	}
 	if len(migrations) == 0 {
 		logger.Debugf("no migration to down\n")
 		return nil
 	}
 
-	if o.Count == 0 {
-		o.Count = len(migrations)
+	count := o.Count
+	if count == 0 {
+		count = len(migrations)
 	}
 
-	for idx := len(migrations) - 1; idx >= 0 && o.Count > 0; idx-- {
+	for idx := len(migrations) - 1; idx >= 0 && count > 0; idx-- {
 		m := migrations[idx]
 		logger.Debugf("start to down migrate: %s %s\n", m.Seq, m.Description)
 
-		var err error
-		switch m.Ext {
-		case "sql":
-			err = ExecSQLMigrate(db, &m, "down")
-		case "go":
-			err = ExecGoMigrate(db, &m, "down")
+		recordFn := func(exec sqlx.Execer) error {
+			dbexec := db.Rebind("DELETE FROM migrations WHERE seq = ?")
+			_, execErr := exec.Exec(dbexec, m.Seq)
+			return execErr
 		}
 
-		if err == nil {
-			dbexec := db.Rebind("DELETE FROM migrations WHERE seq = ?")
-			_, err = db.Exec(dbexec, m.Seq)
-			if err != nil {
-				logger.Errorf("delete migrations failed: %s\n", err.Error())
-				return err
+		switch m.Ext {
+		case "sql":
+			err = execSQLMigrateWithTx(db, &m, "down", recordFn)
+		case "go":
+			if err = ExecGoMigrate(db, &m, "down"); err == nil {
+				err = recordFn(db)
 			}
-			logger.Debugf("successfully!!\n")
-		} else {
+		default:
+			err = fmt.Errorf("unsupported migration ext: %s", m.Ext)
+		}
+
+		if err != nil {
 			logger.Errorf("migrate down failed: %s\n", err.Error())
 			return err
 		}
-		o.Count--
+		logger.Debugf("successfully!!\n")
+		count--
 	}
 
 	return nil
