@@ -126,7 +126,11 @@ func (s *RediStore) SetMaxAge(v int) {
 }
 
 func dial(network, address, password string) (redis.Conn, error) {
-	c, err := redis.Dial(network, address)
+	c, err := redis.Dial(network, address,
+		redis.DialConnectTimeout(5*time.Second),
+		redis.DialReadTimeout(5*time.Second),
+		redis.DialWriteTimeout(5*time.Second),
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -146,6 +150,9 @@ func NewRediStore(size int, network, address, password string, keyPairs ...[]byt
 		MaxIdle:     size,
 		IdleTimeout: 240 * time.Second,
 		TestOnBorrow: func(c redis.Conn, t time.Time) error {
+			if time.Since(t) < time.Minute {
+				return nil
+			}
 			_, err := c.Do("PING")
 			return err
 		},
@@ -174,6 +181,9 @@ func NewRediStoreWithDB(size int, network, address, password, DB string, keyPair
 		MaxIdle:     size,
 		IdleTimeout: 240 * time.Second,
 		TestOnBorrow: func(c redis.Conn, t time.Time) error {
+			if time.Since(t) < time.Minute {
+				return nil
+			}
 			_, err := c.Do("PING")
 			return err
 		},
@@ -245,7 +255,7 @@ func (s *RediStore) New(r *http.Request, name string) (*sessions.Session, error)
 // Save adds a single session to the response.
 func (s *RediStore) Save(r *http.Request, w http.ResponseWriter, session *sessions.Session) error {
 	// Marked for deletion.
-	if session.Options.MaxAge <= 0 {
+	if session.Options.MaxAge < 0 {
 		if err := s.delete(session); err != nil {
 			return err
 		}

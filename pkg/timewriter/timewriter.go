@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -32,11 +31,18 @@ type TimeWriter struct {
 	curFilename string
 	file        *os.File
 	mu          sync.Mutex
-	startMill   sync.Once
 	millCh      chan bool
+	closed      bool
 
 	// 缓存当前日期的字符串，避免每次 Write 都重新格式化
 	curDateStr string
+}
+
+func (l *TimeWriter) dir() string {
+	if l.Dir != "" {
+		return l.Dir
+	}
+	return os.TempDir()
 }
 
 func (l *TimeWriter) Write(p []byte) (n int, err error) {
@@ -53,7 +59,9 @@ func (l *TimeWriter) Write(p []byte) (n int, err error) {
 	// 优化：仅在日期字符串变化时才尝试 rotate
 	now := time.Now()
 	if l.curDateStr != now.Format(dateFormat) {
-		l.rotate()
+		if err = l.rotate(); err != nil {
+			return 0, err
+		}
 	}
 
 	n, err = l.file.Write(p)
@@ -64,6 +72,11 @@ func (l *TimeWriter) Write(p []byte) (n int, err error) {
 func (l *TimeWriter) Close() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.closed = true
+	if l.millCh != nil {
+		close(l.millCh)
+		l.millCh = nil
+	}
 	return l.close()
 }
 
@@ -95,20 +108,24 @@ func (l *TimeWriter) rotate() error {
 }
 
 func (l *TimeWriter) oldLogFiles() ([]logInfo, error) {
-	files, err := os.ReadDir(l.Dir)
+	dir := l.dir()
+	files, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, fmt.Errorf("can't read log file directory: %s", err)
 	}
 	logFiles := []logInfo{}
 
 	prefix, ext := l.prefixAndExt()
+	l.mu.Lock()
+	curName := filepath.Base(l.curFilename)
+	l.mu.Unlock()
 
 	for _, f := range files {
 		if f.IsDir() {
 			continue
 		}
 		name := f.Name()
-		if name == filepath.Base(l.curFilename) {
+		if name == curName {
 			continue
 		}
 
@@ -144,23 +161,7 @@ func (l *TimeWriter) timeFromName(filename, prefix, ext string) (time.Time, erro
 	if len(ts) != 8 {
 		return time.Time{}, errors.New("mismatched date")
 	}
-	if year, err := strconv.ParseInt(ts[0:4], 10, 64); err != nil {
-		return time.Time{}, err
-	} else if month, _ := strconv.ParseInt(ts[4:6], 10, 64); err != nil {
-		return time.Time{}, err
-	} else if day, _ := strconv.ParseInt(ts[6:8], 10, 64); err != nil {
-		return time.Time{}, err
-	} else {
-		timeStr := fmt.Sprintf("%04d-%02d-%02d 00:00:00", year, month, day)
-		if location, err := time.LoadLocation("Local"); err != nil {
-			return time.Time{}, err
-		} else if t, err := time.ParseInLocation(timeFormat, timeStr, location); err != nil {
-			return time.Time{}, err
-		} else {
-			return t, nil
-		}
-	}
-
+	return time.ParseInLocation(dateFormat, ts, time.Local)
 }
 
 func (l *TimeWriter) prefixAndExt() (prefix, ext string) {
@@ -206,14 +207,15 @@ func (l *TimeWriter) millRunOnce() error {
 		}
 	}
 
+	dir := l.dir()
 	for _, f := range remove {
-		errRemove := os.Remove(filepath.Join(l.Dir, f.Name()))
+		errRemove := os.Remove(filepath.Join(dir, f.Name()))
 		if err == nil && errRemove != nil {
 			err = errRemove
 		}
 	}
 	for _, f := range compress {
-		fn := filepath.Join(l.Dir, f.Name())
+		fn := filepath.Join(dir, f.Name())
 		errCompress := compressLogFile(fn, fn+compressSuffix)
 		if err == nil && errCompress != nil {
 			err = errCompress
@@ -223,17 +225,20 @@ func (l *TimeWriter) millRunOnce() error {
 	return err
 }
 
-func (l *TimeWriter) millRun() {
-	for _ = range l.millCh {
+func (l *TimeWriter) millRun(ch <-chan bool) {
+	for range ch {
 		_ = l.millRunOnce()
 	}
 }
 
 func (l *TimeWriter) mill() {
-	l.startMill.Do(func() {
+	if l.closed {
+		return
+	}
+	if l.millCh == nil {
 		l.millCh = make(chan bool, 1)
-		go l.millRun()
-	})
+		go l.millRun(l.millCh)
+	}
 	select {
 	case l.millCh <- true:
 	default:
@@ -245,14 +250,14 @@ func (l *TimeWriter) openNew() error {
 	dateStr := now.Format(dateFormat)
 	name := l.filenameForDate(dateStr)
 
-	err := os.MkdirAll(l.Dir, 0755)
+	err := os.MkdirAll(l.dir(), 0755)
 	if err != nil {
 		return fmt.Errorf("can't make directories for new logfile: %s", err)
 	}
 
 	mode := os.FileMode(0644)
 
-	f, err := os.OpenFile(name, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+	f, err := os.OpenFile(name, os.O_CREATE|os.O_WRONLY|os.O_APPEND, mode)
 	if err != nil {
 		return fmt.Errorf("can't open new logfile: %s", err)
 	}

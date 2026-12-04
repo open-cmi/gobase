@@ -1,9 +1,11 @@
 package svcmgr
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
+	"time"
 )
 
 // Manager defines a unified service lifecycle interface across systemd, sysvinit, and process backends.
@@ -20,7 +22,9 @@ type Manager interface {
 type cmdRunner func(name string, args ...string) ([]byte, error)
 
 func defaultCmdRunner(name string, args ...string) ([]byte, error) {
-	return exec.Command(name, args...).CombinedOutput()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, name, args...).CombinedOutput()
 }
 
 // New creates a Manager for the specified driver: "systemd", "init" (or "sysvinit"), "process", or "auto".

@@ -1,8 +1,6 @@
 package migrate
 
 import (
-	"fmt"
-
 	"github.com/jmoiron/sqlx"
 	"github.com/open-cmi/gobase/essential/logger"
 )
@@ -63,15 +61,16 @@ func (o *DownOpt) Run() error {
 		}
 
 		if err == nil {
-			dbexec := fmt.Sprintf("delete from migrations where seq='%s'", m.Seq)
-			_, err = db.Exec(dbexec)
+			dbexec := db.Rebind("DELETE FROM migrations WHERE seq = ?")
+			_, err = db.Exec(dbexec, m.Seq)
 			if err != nil {
-				logger.Errorf("delete migrations failed\n")
-			} else {
-				logger.Debugf("successfully!!\n")
+				logger.Errorf("delete migrations failed: %s\n", err.Error())
+				return err
 			}
+			logger.Debugf("successfully!!\n")
 		} else {
 			logger.Errorf("migrate down failed: %s\n", err.Error())
+			return err
 		}
 		o.Count--
 	}

@@ -32,15 +32,18 @@ func (o *ListOpt) GetMigrationList() (migrations []SeqInfo) {
 		return
 	}
 	for _, finfo := range files {
+		if finfo.IsDir() {
+			continue
+		}
 		fname := finfo.Name()
 		arr := strings.Split(fname, ".")
-		if arr[1] != "up" {
+		if len(arr) != 3 || arr[1] != "up" {
 			continue
 		}
 		var item SeqInfo
 		sd := strings.SplitN(arr[0], "_", 2)
 		if len(sd) != 2 {
-			return
+			continue
 		}
 
 		item.Seq = sd[0]

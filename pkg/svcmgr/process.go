@@ -1,6 +1,7 @@
 package svcmgr
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -27,6 +28,7 @@ type ProcessSpec struct {
 // ProcessManager manages standalone processes without systemd/init.
 type ProcessManager struct {
 	mu    sync.RWMutex
+	opMu  sync.Mutex
 	specs map[string]ProcessSpec
 }
 
@@ -65,6 +67,12 @@ func (pm *ProcessManager) getSpec(name string) (ProcessSpec, error) {
 }
 
 func (pm *ProcessManager) Start(name string) error {
+	pm.opMu.Lock()
+	defer pm.opMu.Unlock()
+	return pm.startLocked(name)
+}
+
+func (pm *ProcessManager) startLocked(name string) error {
 	spec, err := pm.getSpec(name)
 	if err != nil {
 		return err
@@ -74,6 +82,7 @@ func (pm *ProcessManager) Start(name string) error {
 	}
 
 	cmd := exec.Command(spec.Command, spec.Args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if spec.WorkDir != "" {
 		cmd.Dir = spec.WorkDir
 	}
@@ -101,8 +110,22 @@ func (pm *ProcessManager) Start(name string) error {
 		return err
 	}
 
-	if err := os.MkdirAll(filepath.Dir(spec.PidFile), 0755); err == nil {
-		_ = os.WriteFile(spec.PidFile, []byte(strconv.Itoa(cmd.Process.Pid)), 0644)
+	pid := cmd.Process.Pid
+	if err := os.MkdirAll(filepath.Dir(spec.PidFile), 0755); err != nil {
+		_ = syscall.Kill(-pid, syscall.SIGKILL)
+		_ = cmd.Wait()
+		if logf != nil {
+			_ = logf.Close()
+		}
+		return err
+	}
+	if err := os.WriteFile(spec.PidFile, []byte(strconv.Itoa(pid)), 0644); err != nil {
+		_ = syscall.Kill(-pid, syscall.SIGKILL)
+		_ = cmd.Wait()
+		if logf != nil {
+			_ = logf.Close()
+		}
+		return err
 	}
 
 	// Reap child in background so it doesn't become a zombie.
@@ -111,11 +134,20 @@ func (pm *ProcessManager) Start(name string) error {
 		if logf != nil {
 			_ = logf.Close()
 		}
+		if curPid, err := readPidFile(spec.PidFile); err == nil && curPid == pid {
+			_ = os.Remove(spec.PidFile)
+		}
 	}()
 	return nil
 }
 
 func (pm *ProcessManager) Stop(name string) error {
+	pm.opMu.Lock()
+	defer pm.opMu.Unlock()
+	return pm.stopLocked(name)
+}
+
+func (pm *ProcessManager) stopLocked(name string) error {
 	spec, err := pm.getSpec(name)
 	if err != nil {
 		return err
@@ -129,15 +161,12 @@ func (pm *ProcessManager) Stop(name string) error {
 		return err
 	}
 
-	proc, err := os.FindProcess(pid)
-	if err != nil {
-		_ = os.Remove(spec.PidFile)
-		return nil
-	}
-
-	if err := proc.Signal(syscall.SIGTERM); err != nil {
-		_ = os.Remove(spec.PidFile)
-		return nil
+	if err := signalProcessGroup(pid, syscall.SIGTERM); err != nil {
+		if errors.Is(err, syscall.ESRCH) {
+			_ = os.Remove(spec.PidFile)
+			return nil
+		}
+		return err
 	}
 
 	deadline := time.Now().Add(spec.StopTimeout)
@@ -149,16 +178,32 @@ func (pm *ProcessManager) Stop(name string) error {
 		time.Sleep(50 * time.Millisecond)
 	}
 
-	_ = proc.Signal(syscall.SIGKILL)
+	_ = signalProcessGroup(pid, syscall.SIGKILL)
+	killDeadline := time.Now().Add(500 * time.Millisecond)
+	for time.Now().Before(killDeadline) {
+		if !pidAlive(pid) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 	_ = os.Remove(spec.PidFile)
 	return nil
 }
 
-func (pm *ProcessManager) Restart(name string) error {
-	if err := pm.Stop(name); err != nil {
+func signalProcessGroup(pid int, sig syscall.Signal) error {
+	if err := syscall.Kill(-pid, sig); err == nil || !errors.Is(err, syscall.ESRCH) {
 		return err
 	}
-	return pm.Start(name)
+	return syscall.Kill(pid, sig)
+}
+
+func (pm *ProcessManager) Restart(name string) error {
+	pm.opMu.Lock()
+	defer pm.opMu.Unlock()
+	if err := pm.stopLocked(name); err != nil {
+		return err
+	}
+	return pm.startLocked(name)
 }
 
 func (pm *ProcessManager) Enable(name string) error  { return nil }
@@ -184,14 +229,22 @@ func readPidFile(path string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	return strconv.Atoi(strings.TrimSpace(string(data)))
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil {
+		return 0, err
+	}
+	if pid <= 0 {
+		return 0, fmt.Errorf("invalid pid %d in %s", pid, path)
+	}
+	return pid, nil
 }
 
 func pidAlive(pid int) bool {
 	if pid <= 0 {
 		return false
 	}
-	return syscall.Kill(pid, 0) == nil
+	err := syscall.Kill(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
 func (pm *ProcessManager) Reload(name string) error {

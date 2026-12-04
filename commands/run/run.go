@@ -26,6 +26,7 @@ func Wait() error {
 
 	// 注册要接收的信号，syscall.SIGINT:接收ctrl+c ,syscall.SIGTERM:程序退出
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(sigs)
 
 	errChan := webserver.WaitError()
 
@@ -71,18 +72,19 @@ func (c *RunCommand) Run() error {
 		return err
 	}
 
-	if err := migrate.NewUpOpt(sqldb.GetDB(), "go", "", 0).Run(); err != nil {
-		logger.Errorf("migrate up failed: %s\n", err.Error())
-		return err
+	if db := sqldb.GetDB(); db != nil {
+		if err := migrate.NewUpOpt(db, "go", "", 0).Run(); err != nil {
+			logger.Errorf("migrate up failed: %s\n", err.Error())
+			return err
+		}
 	}
 
+	defer initial.Fini()
 	err = initial.Init()
 	if err != nil {
 		logger.Errorf("%s\n", err.Error())
 		return err
 	}
-
-	defer initial.Fini()
 
 	logger.Infof("server started successfully, press Ctrl+C to stop\n")
 	return Wait()

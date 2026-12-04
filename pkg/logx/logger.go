@@ -4,6 +4,8 @@ import (
 	"io"
 	"log"
 	"os"
+	"sync"
+	"sync/atomic"
 
 	"github.com/open-cmi/gobase/pkg/timewriter"
 )
@@ -26,8 +28,21 @@ type Option struct {
 }
 
 type Logger struct {
-	printer map[Level]*log.Logger
-	option  Option
+	printer    map[Level]*log.Logger
+	option     Option
+	level      atomic.Uint32
+	fileCloser io.Closer
+}
+
+type syncWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (sw *syncWriter) Write(p []byte) (int, error) {
+	sw.mu.Lock()
+	defer sw.mu.Unlock()
+	return sw.w.Write(p)
 }
 
 type colorWriter struct {
@@ -57,31 +72,35 @@ func isTerminal(f *os.File) bool {
 	return (info.Mode() & os.ModeCharDevice) != 0
 }
 
-func newLevelWriter(fileWriter io.Writer, useStdout bool, color string) io.Writer {
-	var stdoutWriter io.Writer
-	if useStdout {
+func newLevelWriter(fileWriter io.Writer, stdoutWriter io.Writer, color string) io.Writer {
+	var sw io.Writer
+	if stdoutWriter != nil {
 		if isTerminal(os.Stdout) {
-			stdoutWriter = &colorWriter{w: os.Stdout, color: color}
+			sw = &syncWriter{w: &colorWriter{w: stdoutWriter, color: color}}
 		} else {
-			stdoutWriter = os.Stdout
+			sw = stdoutWriter
 		}
 	}
-	if fileWriter != nil && stdoutWriter != nil {
-		return io.MultiWriter(stdoutWriter, fileWriter)
+	if fileWriter != nil && sw != nil {
+		return io.MultiWriter(sw, fileWriter)
 	}
 	if fileWriter != nil {
 		return fileWriter
 	}
-	if stdoutWriter != nil {
-		return stdoutWriter
+	if sw != nil {
+		return sw
 	}
 	return io.Discard
 }
 
 func NewLogger(option *Option) *Logger {
+	if option == nil {
+		option = &Option{Level: Info, Stdout: true}
+	}
 	var logger Logger
 
-	var fileWriter io.Writer
+	var fileWriter *timewriter.TimeWriter
+	var fw io.Writer
 	useStdout := true
 	if option.Dir != "" && option.Dir != "stdout" {
 		fileWriter = &timewriter.TimeWriter{
@@ -89,30 +108,46 @@ func NewLogger(option *Option) *Logger {
 			Compress:   option.Compress,   // 是否压缩
 			ReserveDay: option.ReserveDay, // 老化天数
 		}
+		fw = fileWriter
+		logger.fileCloser = fileWriter
 		useStdout = option.Stdout
 	}
 
+	var sharedStdout io.Writer
+	if useStdout {
+		sharedStdout = &syncWriter{w: os.Stdout}
+	}
+
 	logger.printer = make(map[Level]*log.Logger, 4)
-	logger.printer[Debug] = log.New(newLevelWriter(fileWriter, useStdout, "\033[36m"), "[DEBUG] ", log.Ldate|log.Lmicroseconds)
-	logger.printer[Info] = log.New(newLevelWriter(fileWriter, useStdout, "\033[32m"), "[INFO] ", log.Ldate|log.Lmicroseconds)
-	logger.printer[Warn] = log.New(newLevelWriter(fileWriter, useStdout, "\033[33m"), "[WARN] ", log.Ldate|log.Lmicroseconds)
-	logger.printer[Error] = log.New(newLevelWriter(fileWriter, useStdout, "\033[31m"), "[ERROR] ", log.Ldate|log.Lmicroseconds)
+	logger.printer[Debug] = log.New(newLevelWriter(fw, sharedStdout, "\033[36m"), "[DEBUG] ", log.Ldate|log.Lmicroseconds)
+	logger.printer[Info] = log.New(newLevelWriter(fw, sharedStdout, "\033[32m"), "[INFO] ", log.Ldate|log.Lmicroseconds)
+	logger.printer[Warn] = log.New(newLevelWriter(fw, sharedStdout, "\033[33m"), "[WARN] ", log.Ldate|log.Lmicroseconds)
+	logger.printer[Error] = log.New(newLevelWriter(fw, sharedStdout, "\033[31m"), "[ERROR] ", log.Ldate|log.Lmicroseconds)
 
 	logger.option = *option
+	logger.level.Store(uint32(option.Level))
 	return &logger
+}
+
+// Close closes any underlying file writer.
+func (l *Logger) Close() error {
+	if l.fileCloser != nil {
+		return l.fileCloser.Close()
+	}
+	return nil
 }
 
 func (l *Logger) SetLevel(level Level) {
 	if level > Error {
-		l.option.Level = Error
+		l.level.Store(uint32(Error))
 		return
 	}
 
-	l.option.Level = level
+	l.level.Store(uint32(level))
 }
 
 func (l *Logger) Printf(level Level, format string, args ...interface{}) {
-	if level < l.option.Level || level > Error {
+	if uint32(level) < l.level.Load() || level > Error {
 		return
 	}
 
@@ -121,7 +156,7 @@ func (l *Logger) Printf(level Level, format string, args ...interface{}) {
 }
 
 func (l *Logger) Println(level Level, args ...interface{}) {
-	if level < l.option.Level || level > Error {
+	if uint32(level) < l.level.Load() || level > Error {
 		return
 	}
 
@@ -130,7 +165,7 @@ func (l *Logger) Println(level Level, args ...interface{}) {
 }
 
 func (l *Logger) Debugf(format string, args ...interface{}) {
-	if Debug < l.option.Level {
+	if uint32(Debug) < l.level.Load() {
 		return
 	}
 
@@ -139,7 +174,7 @@ func (l *Logger) Debugf(format string, args ...interface{}) {
 }
 
 func (l *Logger) Debug(args ...interface{}) {
-	if Debug < l.option.Level {
+	if uint32(Debug) < l.level.Load() {
 		return
 	}
 
@@ -148,7 +183,7 @@ func (l *Logger) Debug(args ...interface{}) {
 }
 
 func (l *Logger) Infof(format string, args ...interface{}) {
-	if Info < l.option.Level {
+	if uint32(Info) < l.level.Load() {
 		return
 	}
 	printer := l.printer[Info]
@@ -156,7 +191,7 @@ func (l *Logger) Infof(format string, args ...interface{}) {
 }
 
 func (l *Logger) Info(args ...interface{}) {
-	if Info < l.option.Level {
+	if uint32(Info) < l.level.Load() {
 		return
 	}
 	printer := l.printer[Info]
@@ -164,7 +199,7 @@ func (l *Logger) Info(args ...interface{}) {
 }
 
 func (l *Logger) Warnf(format string, args ...interface{}) {
-	if Warn < l.option.Level {
+	if uint32(Warn) < l.level.Load() {
 		return
 	}
 	printer := l.printer[Warn]
@@ -172,7 +207,7 @@ func (l *Logger) Warnf(format string, args ...interface{}) {
 }
 
 func (l *Logger) Warn(args ...interface{}) {
-	if Warn < l.option.Level {
+	if uint32(Warn) < l.level.Load() {
 		return
 	}
 	printer := l.printer[Warn]
@@ -180,7 +215,7 @@ func (l *Logger) Warn(args ...interface{}) {
 }
 
 func (l *Logger) Errorf(format string, args ...interface{}) {
-	if Error < l.option.Level {
+	if uint32(Error) < l.level.Load() {
 		return
 	}
 	printer := l.printer[Error]
@@ -188,7 +223,7 @@ func (l *Logger) Errorf(format string, args ...interface{}) {
 }
 
 func (l *Logger) Error(args ...interface{}) {
-	if Error < l.option.Level {
+	if uint32(Error) < l.level.Load() {
 		return
 	}
 	printer := l.printer[Error]

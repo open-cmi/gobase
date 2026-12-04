@@ -1,7 +1,6 @@
 package migrate
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/jmoiron/sqlx"
@@ -88,9 +87,8 @@ func (o *UpOpt) Run() error {
 		}
 		// 支持回滚
 		if !fl.AlterOpertion {
-			dbexec := fmt.Sprintf("insert into migrations(seq, description, ext) values('%s','%s','%s')",
-				fl.Seq, fl.Description, fl.Ext)
-			_, err = db.Exec(dbexec)
+			dbexec := db.Rebind("INSERT INTO migrations(seq, description, ext) VALUES(?, ?, ?)")
+			_, err = db.Exec(dbexec, fl.Seq, fl.Description, fl.Ext)
 			if err != nil {
 				logger.Errorf("migrate %s %s failed, %s\n", fl.Seq, fl.Description, err.Error())
 				break

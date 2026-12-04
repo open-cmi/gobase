@@ -199,3 +199,19 @@ func TestCacheExpiration(t *testing.T) {
 	c.close()
 	c.close()
 }
+
+func TestMemStore_SaveErrorInsteadOfPanic(t *testing.T) {
+	store := NewMemStore([]byte("authkey"), []byte("enckey1234567890"))
+	defer store.Close()
+
+	req := httptest.NewRequest("GET", "http://test.local", nil)
+	rec := httptest.NewRecorder()
+	session, err := store.Get(req, "mycookiename")
+	if err != nil {
+		t.Fatal(err)
+	}
+	session.Values[123] = "non-string-key"
+	if err := session.Save(req, rec); err == nil {
+		t.Fatal("expected error when saving non-string key, got nil")
+	}
+}

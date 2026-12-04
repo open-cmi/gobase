@@ -1,10 +1,12 @@
 package postgresdb
 
 import (
+	"database/sql"
+	"errors"
 	"fmt"
 	"net/url"
 
-	_ "github.com/lib/pq"
+	"github.com/lib/pq"
 
 	"github.com/jmoiron/sqlx"
 )
@@ -34,29 +36,29 @@ func PostgresqlInit(conf *Config) (db *sqlx.DB, err error) {
 		Path:     "/postgres",
 		RawQuery: "sslmode=disable",
 	}
-	dbstr := u.String()
-	db, err = sqlx.Open("postgres", dbstr)
+	adminDB, err := sqlx.Open("postgres", u.String())
 	if err != nil {
 		return nil, err
 	}
 
-	dbstr = fmt.Sprintf("select datname from pg_database where datname='%s'", database)
-	row := db.QueryRow(dbstr)
 	var dat string
-	err = row.Scan(&dat)
+	err = adminDB.QueryRow("SELECT datname FROM pg_database WHERE datname = $1", database).Scan(&dat)
 	if err != nil {
-		// database is is not existing, create
-		createdb := fmt.Sprintf("create database %s", database)
-		_, err = db.Exec(createdb)
-		if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			_ = adminDB.Close()
+			return nil, err
+		}
+		// database is not existing, create
+		createdb := fmt.Sprintf("CREATE DATABASE %s", pq.QuoteIdentifier(database))
+		if _, err = adminDB.Exec(createdb); err != nil {
+			_ = adminDB.Close()
 			return nil, err
 		}
 	}
-	db.Close()
+	_ = adminDB.Close()
 
 	u.Path = "/" + database
-	dbstr = u.String()
-	db, err = sqlx.Open("postgres", dbstr)
+	db, err = sqlx.Open("postgres", u.String())
 	if err != nil {
 		return nil, err
 	}

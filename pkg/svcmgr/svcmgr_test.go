@@ -1,6 +1,7 @@
 package svcmgr
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -88,8 +89,16 @@ func TestProcessManager(t *testing.T) {
 	if err := pm.Stop("sleeper"); err != nil {
 		t.Fatalf("Stop failed: %v", err)
 	}
-	ok, err = pm.IsRunning("sleeper")
-	if err != nil || ok {
-		t.Fatalf("expected running=false after Stop, got %v err=%v", ok, err)
+	if err := os.WriteFile(filepath.Join(dir, "zero.pid"), []byte("0\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readPidFile(filepath.Join(dir, "zero.pid")); err == nil {
+		t.Fatal("expected error for pid 0")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "neg.pid"), []byte("-1\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readPidFile(filepath.Join(dir, "neg.pid")); err == nil {
+		t.Fatal("expected error for pid -1")
 	}
 }

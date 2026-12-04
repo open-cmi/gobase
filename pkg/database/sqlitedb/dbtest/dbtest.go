@@ -76,8 +76,6 @@ func ReadDBTest1() {
 			err := rows.Scan(&key, &value)
 			if err != nil {
 				fmt.Printf("Read test1 failed: %s\n", err.Error())
-			} else {
-				fmt.Printf("key %s, value %s\n", key, value)
 			}
 		}
 		rows.Close()
@@ -87,6 +85,17 @@ func ReadDBTest1() {
 }
 
 func Init() error {
+	db := sqldb.GetDB()
+	sqlClause := `CREATE TABLE IF NOT EXISTS k_v_table (
+			key VARCHAR(256) NOT NULL primary key,
+			value text NOT NULL DEFAULT ''
+		)`
+	_, err := db.Exec(sqlClause)
+	if err != nil {
+		fmt.Printf("dbtest create table failed: %s", err.Error())
+		return err
+	}
+
 	go WriteDBTest1()
 	go WriteDBTest2()
 	go WriteDBTest3()

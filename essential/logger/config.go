@@ -36,13 +36,17 @@ func applyLogger() {
 		logPath = filepath.Join(rp, logPath)
 	}
 
-	gbaseLogger = logx.NewLogger(&logx.Option{
+	newLogger := logx.NewLogger(&logx.Option{
 		Dir:        logPath,
 		Compress:   true,
 		Level:      level,
 		ReserveDay: 30,
 		Stdout:     config.IsDebug(),
 	})
+	old := gbaseLogger.Swap(newLogger)
+	if old != nil {
+		_ = old.Close()
+	}
 }
 
 func GetLogDir() string {
@@ -69,12 +73,18 @@ func Save() json.RawMessage {
 	return raw
 }
 
+func Close() {
+	if l := gbaseLogger.Load(); l != nil {
+		_ = l.Close()
+	}
+}
+
 func init() {
 	gConf.Level = "debug"
-	gbaseLogger = logx.NewLogger(&logx.Option{
+	gbaseLogger.Store(logx.NewLogger(&logx.Option{
 		Dir:    "",
 		Level:  logx.Debug,
 		Stdout: true,
-	})
+	}))
 	config.RegisterConfig("log", Parse, Save)
 }

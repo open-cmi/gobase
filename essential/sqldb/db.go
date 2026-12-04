@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/open-cmi/gobase/essential/config"
+	"github.com/open-cmi/gobase/initial"
 	"github.com/open-cmi/gobase/pkg/database/postgresdb"
 	"github.com/open-cmi/gobase/pkg/database/sqlitedb"
 
@@ -30,6 +31,9 @@ var gConf Config
 
 // GetDB get db
 func GetDB() *sqlx.DB {
+	if gConfDB == nil {
+		return nil
+	}
 	return gConfDB.Unsafe()
 }
 
@@ -63,6 +67,9 @@ func Parse(raw json.RawMessage) error {
 		if err != nil {
 			return err
 		}
+		if gConfDB != nil {
+			_ = gConfDB.Close()
+		}
 		gConfDB = dbi
 	case "sqlite3":
 		var dbconf sqlitedb.Config
@@ -74,6 +81,9 @@ func Parse(raw json.RawMessage) error {
 		dbi, err := sqlitedb.SQLite3Init(&dbconf)
 		if err != nil {
 			return err
+		}
+		if gConfDB != nil {
+			_ = gConfDB.Close()
 		}
 		gConfDB = dbi
 	default:
@@ -88,6 +98,14 @@ func Save() json.RawMessage {
 	return raw
 }
 
+func Close() {
+	if gConfDB != nil {
+		_ = gConfDB.Close()
+		gConfDB = nil
+	}
+}
+
 func init() {
 	config.RegisterConfig("sqldb", Parse, Save)
+	_ = initial.RegisterWithFini("sqldb", initial.PhaseDefault, func() error { return nil }, Close)
 }

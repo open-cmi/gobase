@@ -11,28 +11,39 @@ import (
 	"github.com/open-cmi/gobase/pkg/eyas"
 )
 
+func isPathWithinDir(path, dir string) bool {
+	rel, err := filepath.Rel(dir, path)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
 func (s *Service) initNoRoute() {
+	// 按照 Base 长度降序排序（最长前缀优先匹配）
+	rules := make([]StaticRule, len(gConf.Static))
+	copy(rules, gConf.Static)
+	sort.Slice(rules, func(i, j int) bool {
+		return len(rules[i].Base) > len(rules[j].Base)
+	})
+
 	s.Engine.NoRoute(func(c *gin.Context) {
 		path := c.Request.URL.Path
 
 		// 2. 若未配置静态规则，作为纯 API 服务直接返回 404，不进行任何磁盘 IO
-		if len(gConf.Static) == 0 {
+		if len(rules) == 0 {
 			c.String(http.StatusNotFound, "404 not found")
 			return
 		}
 
 		// 1. API 请求保护：若包含 /api/，则认定为后端 API 请求，直接返回 JSON 404，不进入静态文件处理
 		if strings.HasPrefix(path, "/api/") || strings.Contains(path, "/api/") {
-			c.String(http.StatusNotFound, "404 api not found")
+			c.JSON(http.StatusNotFound, gin.H{
+				"ret": http.StatusNotFound,
+				"msg": "404 api not found",
+			})
 			return
 		}
-
-		// 3. 按照 Base 长度降序排序（最长前缀优先匹配）
-		rules := make([]StaticRule, len(gConf.Static))
-		copy(rules, gConf.Static)
-		sort.Slice(rules, func(i, j int) bool {
-			return len(rules[i].Base) > len(rules[j].Base)
-		})
 
 		workDir := eyas.GetWorkingDir()
 
@@ -91,7 +102,7 @@ func (s *Service) initNoRoute() {
 			}
 
 			// 防止路径穿越攻击 (../)
-			if !strings.HasPrefix(fpath, targetDir) {
+			if !isPathWithinDir(fpath, targetDir) {
 				c.String(http.StatusForbidden, "forbidden")
 				return
 			}
@@ -104,7 +115,7 @@ func (s *Service) initNoRoute() {
 
 			// try_files 2: 访问目录时尝试返回目录下的 index 文件
 			indexUnderDir := filepath.Clean(filepath.Join(fpath, indexFile))
-			if strings.HasPrefix(indexUnderDir, targetDir) {
+			if isPathWithinDir(indexUnderDir, targetDir) {
 				if fi, err := os.Stat(indexUnderDir); err == nil && !fi.IsDir() {
 					c.File(indexUnderDir)
 					return
@@ -112,7 +123,7 @@ func (s *Service) initNoRoute() {
 			}
 
 			// try_files 3: SPA 单页应用前端路由回退 (fallback 到 indexFile)
-			if strings.HasPrefix(fallbackFile, targetDir) {
+			if isPathWithinDir(fallbackFile, targetDir) {
 				if fi, err := os.Stat(fallbackFile); err == nil && !fi.IsDir() {
 					c.File(fallbackFile)
 					return

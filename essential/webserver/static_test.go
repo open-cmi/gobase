@@ -163,3 +163,30 @@ func TestNoRouteWithoutStatic(t *testing.T) {
 		t.Fatalf("expected '404 not found', got %s", w.Body.String())
 	}
 }
+
+func TestNoRouteSiblingTraversal(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	tmpDir := t.TempDir()
+
+	appDir := filepath.Join(tmpDir, "app")
+	secretDir := filepath.Join(tmpDir, "app-secret")
+	_ = os.MkdirAll(appDir, 0755)
+	_ = os.MkdirAll(secretDir, 0755)
+	_ = os.WriteFile(filepath.Join(appDir, "index.html"), []byte("app"), 0644)
+	_ = os.WriteFile(filepath.Join(secretDir, "secret.txt"), []byte("secret"), 0644)
+
+	origConf := gConf
+	defer func() { gConf = origConf }()
+	gConf.Static = []StaticRule{{Base: "/app", Alias: appDir, Index: "index.html"}}
+
+	svc := New()
+	_ = svc.Init()
+
+	req := httptest.NewRequest(http.MethodGet, "/app/../app-secret/secret.txt", nil)
+	w := httptest.NewRecorder()
+	svc.Engine.ServeHTTP(w, req)
+
+	if w.Body.String() == "secret" {
+		t.Fatalf("sibling directory traversal succeeded: served secret file")
+	}
+}

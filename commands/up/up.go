@@ -2,11 +2,11 @@ package up
 
 import (
 	"flag"
-	"fmt"
 	"os"
 
 	"github.com/open-cmi/gobase/essential/cli"
 	"github.com/open-cmi/gobase/essential/config"
+	"github.com/open-cmi/gobase/essential/logger"
 	"github.com/open-cmi/gobase/essential/migrate"
 	"github.com/open-cmi/gobase/essential/sqldb"
 )
@@ -45,7 +45,7 @@ func (c *UpCommand) Run() error {
 
 	err = config.Init(configfile)
 	if err != nil {
-		fmt.Printf("init config failed: %s\n", err.Error())
+		logger.Errorf("init config failed: %s\n", err.Error())
 		return err
 	}
 

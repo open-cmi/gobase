@@ -108,3 +108,21 @@ func TestParseParam_MultiQueryArray(t *testing.T) {
 		t.Errorf("order[1] = %+v, want name:asc", q.Orders[1])
 	}
 }
+
+func TestParseParam_PageSizeCapAndOrderValidation(t *testing.T) {
+	c := newTestContext("/api/v1/users/?page_size=1000000&order_by=:desc,name:invalid,created_time:ASC")
+	q := ParseListOption(c)
+
+	if q.PageSize != maxPageSize {
+		t.Errorf("page_size = %d, want %d", q.PageSize, maxPageSize)
+	}
+	if len(q.Orders) != 2 {
+		t.Fatalf("orders length = %d, want 2", len(q.Orders))
+	}
+	if q.Orders[0].Field != "name" || q.Orders[0].Order != "desc" {
+		t.Errorf("order[0] = %+v, want name:desc", q.Orders[0])
+	}
+	if q.Orders[1].Field != "created_time" || q.Orders[1].Order != "asc" {
+		t.Errorf("order[1] = %+v, want created_time:asc", q.Orders[1])
+	}
+}

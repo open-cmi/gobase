@@ -1,15 +1,12 @@
 package sqlitedb
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
-	"github.com/open-cmi/gobase/pkg/eyas"
-
 	"github.com/jmoiron/sqlx"
-	_ "github.com/mattn/go-sqlite3" // Import go-sqlite3 library
+	"github.com/open-cmi/gobase/pkg/eyas"
 )
 
 type Config struct {
@@ -26,29 +23,21 @@ func SQLite3Init(conf *Config) (db *sqlx.DB, err error) {
 		dbfile = filepath.Join(eyas.GetWorkingDir(), "data", conf.File)
 	}
 
+	if err = os.MkdirAll(filepath.Dir(dbfile), 0755); err != nil {
+		return nil, err
+	}
+
 	// if filename is absolute path, use file name directly
 	_, err = os.Stat(dbfile)
 	if err != nil && os.IsNotExist(err) {
 		var file *os.File
 		// 如果文件不存在，先创建一个
-		file, err = os.OpenFile(dbfile, os.O_CREATE|os.O_RDWR, 0755)
+		file, err = os.OpenFile(dbfile, os.O_CREATE|os.O_RDWR, 0640)
 		if err != nil {
-			return
+			return nil, err
 		}
 		file.Close()
 	}
-	var file string
-	if conf.User != "" && conf.Password != "" {
-		file = fmt.Sprintf("file:%s?mode=rwc&_auth&_auth_user=%s&_auth_pass=%s", dbfile, conf.User, conf.Password)
-	} else {
-		file = fmt.Sprintf("file:%s?mode=rwc", dbfile)
-	}
-	db, err = sqlx.Open("sqlite3", file)
-	if err != nil {
-		return nil, err
-	}
-	db.Exec("PRAGMA journal_mode=WAL;")
-	db.Exec("PRAGMA synchronous=NORMAL;")
-	db.Exec("PRAGMA busy_timeout=5000;")
-	return db, nil
+
+	return openSQLite(dbfile, conf)
 }

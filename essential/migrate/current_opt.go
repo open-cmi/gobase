@@ -45,6 +45,7 @@ func (o *CurrentOpt) GetMigrationList() (migrations []SeqInfo) {
 		}
 		return
 	}
+	defer r.Close()
 
 	for r.Next() {
 		var row SeqInfo

@@ -67,7 +67,11 @@ func (c *Cache) value(name string) (string, bool) {
 	}
 
 	if !item.expireAt.IsZero() && time.Now().After(item.expireAt) {
-		c.delete(name)
+		c.mutex.Lock()
+		if cur, exists := c.data[name]; exists && !cur.expireAt.IsZero() && time.Now().After(cur.expireAt) {
+			delete(c.data, name)
+		}
+		c.mutex.Unlock()
 		return "", false
 	}
 

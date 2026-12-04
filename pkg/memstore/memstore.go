@@ -133,7 +133,7 @@ func (m *MemStore) New(r *http.Request, name string) (*sessions.Session, error) 
 
 	err = m.serializer.Deserialize([]byte(v), session)
 	if err != nil {
-		panic(fmt.Errorf("could not deserializer session value. Encoding to json failed: %v", err))
+		return session, fmt.Errorf("could not deserialize session value: %w", err)
 	}
 	// Values found in session, this is not a new session
 	session.IsNew = false
@@ -161,7 +161,7 @@ func (m *MemStore) Save(r *http.Request, w http.ResponseWriter, s *sessions.Sess
 		cookieValue = encrypted
 		serializerValue, err := m.serializer.Serialize(s)
 		if err != nil {
-			panic(fmt.Errorf("could not serializer memstore value. Encoding to json failed: %v", err))
+			return fmt.Errorf("could not serialize memstore value: %w", err)
 		}
 		m.cache.setValue(s.ID, string(serializerValue), time.Duration(s.Options.MaxAge)*time.Second)
 	}

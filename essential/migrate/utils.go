@@ -43,6 +43,7 @@ func ExecSQLMigrate(db *sqlx.DB, si *SeqInfo, updown string) (err error) {
 	if err != nil {
 		return fmt.Errorf("open %s failed", sqlfilepath)
 	}
+	defer f.Close()
 
 	sqlContent, err := io.ReadAll(f)
 	if err != nil {
@@ -52,7 +53,7 @@ func ExecSQLMigrate(db *sqlx.DB, si *SeqInfo, updown string) (err error) {
 
 	arr := strings.SplitAfter(string(sqlContent), ";")
 	for _, sentence := range arr {
-		if strings.Trim(sentence, "") == "" {
+		if strings.TrimSpace(sentence) == "" {
 			continue
 		}
 		_, err = db.Exec(sentence)
@@ -66,17 +67,22 @@ func ExecSQLMigrate(db *sqlx.DB, si *SeqInfo, updown string) (err error) {
 
 // ExecGoMigrate exec go migrate
 func ExecGoMigrate(db *sqlx.DB, si *SeqInfo, updown string) (err error) {
-	instance := si.Instance
-	ref := reflect.ValueOf(instance)
+	if si == nil || si.Instance == nil {
+		return errors.New("go migrate instance is nil")
+	}
+	ref := reflect.ValueOf(si.Instance)
 	var fun reflect.Value
 	if updown == "up" {
 		fun = ref.MethodByName("Up")
 	} else if updown == "down" {
 		fun = ref.MethodByName("Down")
 	}
+	if !fun.IsValid() {
+		return fmt.Errorf("go migrate method %s not found on seq %s", updown, si.Seq)
+	}
 	var params []reflect.Value = []reflect.Value{reflect.ValueOf(db)}
 	retlist := fun.Call(params)
-	if retlist[0].Interface() != nil {
+	if len(retlist) > 0 && retlist[0].Interface() != nil {
 		return retlist[0].Interface().(error)
 	}
 	return nil

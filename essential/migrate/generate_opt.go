@@ -2,7 +2,6 @@ package migrate
 
 import (
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -95,37 +94,29 @@ func (g *GenerateOpt) Run() error {
 		// 从template模版读取字符串，然后替换日期
 		wfile := fmt.Sprintf("%s_%s.go", date, name)
 		wfilepath := filepath.Join(MigrateDir, wfile)
-		wf, err := os.OpenFile(wfilepath, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0644)
-		if err != nil {
-			fmt.Println("create file failed in migrations, please confirm migrations directory is existing")
-			return err
-		}
-
 		content := gotemplate
-
 		newcontent := strings.Replace(content, "00000000000000", date, -1)
 		newcontent = strings.Replace(newcontent, "example", name, -1)
 		newcontent = strings.Replace(newcontent, "template", name, -1)
-		io.WriteString(wf, newcontent)
+		if err := os.WriteFile(wfilepath, []byte(newcontent), 0644); err != nil {
+			fmt.Println("create file failed in migrations, please confirm migrations directory is existing")
+			return err
+		}
 	} else {
 		// 从template模版读取字符串，然后替换日期
 		upfile := fmt.Sprintf("%s_%s.up.sql", date, name)
 		wfilepath := filepath.Join(MigrateDir, upfile)
-		wf, err := os.OpenFile(wfilepath, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0644)
-		if err != nil {
+		if err := os.WriteFile(wfilepath, []byte(sqlup), 0644); err != nil {
 			fmt.Printf("create file failed in migrations\n")
 			return err
 		}
-		io.WriteString(wf, sqlup)
 
 		downfile := fmt.Sprintf("%s_%s.down.sql", date, name)
 		wfilepath = filepath.Join(MigrateDir, downfile)
-		wf, err = os.OpenFile(wfilepath, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0644)
-		if err != nil {
+		if err := os.WriteFile(wfilepath, []byte(sqldown), 0644); err != nil {
 			fmt.Printf("create file failed in migrations\n")
 			return err
 		}
-		io.WriteString(wf, sqldown)
 	}
 	fmt.Printf("generate file successfully!\n")
 	return nil

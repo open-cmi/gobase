@@ -38,9 +38,22 @@ func New() *Service {
 		gin.SetMode(gin.ReleaseMode)
 	}
 
+	eng := gin.New()
+	eng.Use(gin.Recovery())
+
 	return &Service{
-		Engine:  gin.New(),
+		Engine:  eng,
 		errChan: make(chan error, 16),
+	}
+}
+
+func newHTTPServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    1 << 20,
 	}
 }
 
@@ -92,10 +105,7 @@ func RunHTTPSServer(eng *gin.Engine, s *Server) error {
 	})
 	defer tlsListener.Close()
 
-	srv := &http.Server{
-		Addr:    t,
-		Handler: eng,
-	}
+	srv := newHTTPServer(t, eng)
 
 	logger.Debugf("tls server started: %s, cert %s, key %s",
 		t, certFile, keyFile)
@@ -118,10 +128,7 @@ func RunHTTPServer(eng *gin.Engine, s *Server) error {
 	}
 	defer ln.Close()
 
-	srv := &http.Server{
-		Addr:    t,
-		Handler: eng,
-	}
+	srv := newHTTPServer(t, eng)
 
 	logger.Debugf("http server started: %s\n", t)
 	err = srv.Serve(ln)
@@ -149,9 +156,7 @@ func RunUnixServer(eng *gin.Engine, s *Server) error {
 	}
 	defer listener.Close()
 
-	srv := &http.Server{
-		Handler: eng,
-	}
+	srv := newHTTPServer("", eng)
 
 	logger.Debugf("unix socket started: %s\n", sockAddr)
 	err = srv.Serve(listener)
@@ -171,10 +176,7 @@ func (s *Service) createServerInstance(srvConf *Server) (*serverInstance, error)
 		if err != nil {
 			return nil, fmt.Errorf("http listen on %s failed: %w", t, err)
 		}
-		httpSrv := &http.Server{
-			Addr:    t,
-			Handler: s.Handler(),
-		}
+		httpSrv := newHTTPServer(t, s.Handler())
 		return &serverInstance{httpServer: httpSrv, listener: ln, proto: "http"}, nil
 
 	case "https":
@@ -205,10 +207,7 @@ func (s *Service) createServerInstance(srvConf *Server) (*serverInstance, error)
 		tlsLn := tls.NewListener(ln, &tls.Config{
 			Certificates: []tls.Certificate{cert},
 		})
-		httpSrv := &http.Server{
-			Addr:    t,
-			Handler: s.Handler(),
-		}
+		httpSrv := newHTTPServer(t, s.Handler())
 		return &serverInstance{httpServer: httpSrv, listener: tlsLn, proto: "https"}, nil
 
 	case "unix":
@@ -222,9 +221,7 @@ func (s *Service) createServerInstance(srvConf *Server) (*serverInstance, error)
 		if err != nil {
 			return nil, fmt.Errorf("listen unix %s failed: %w", sockAddr, err)
 		}
-		httpSrv := &http.Server{
-			Handler: s.Handler(),
-		}
+		httpSrv := newHTTPServer("", s.Handler())
 		return &serverInstance{httpServer: httpSrv, listener: ln, proto: "unix"}, nil
 
 	default:
