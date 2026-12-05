@@ -13,18 +13,25 @@ import (
 func resetRouterState(t *testing.T) {
 	t.Helper()
 	registeredAPIs = nil
-	origChecker := permChecker
+	origCheckers := append([]PermChecker(nil), permCheckers...)
+	origMode := permMode
+	permCheckers = nil
+	permMode = PermModeAll
 	t.Cleanup(func() {
-		permChecker = origChecker
+		permCheckers = origCheckers
+		permMode = origMode
 	})
 }
 
 func stubPermChecker(permsByRole map[string]map[string]bool) {
-	SetPermChecker(func(role string, perms ...string) bool {
-		if role == "admin" || len(perms) == 0 {
+	SetPermChecker(PermModeAll, func(user *ginparam.UserInfo, perms ...string) bool {
+		if user == nil {
+			return false
+		}
+		if user.Role == "admin" || len(perms) == 0 {
 			return true
 		}
-		allowed := permsByRole[role]
+		allowed := permsByRole[user.Role]
 		for _, p := range perms {
 			if allowed[p] {
 				return true
@@ -195,12 +202,142 @@ func TestInitRouters_OptionAuthDisabled(t *testing.T) {
 
 func TestInitRouters_NilPermCheckerFailClosed(t *testing.T) {
 	resetRouterState(t)
-	SetPermChecker(nil)
+	SetPermChecker(PermModeAll, nil)
 	e := setupTestEngine(true)
 
 	if code := doReq(e, http.MethodDelete, "/api/test/v1/must", "editor"); code != http.StatusForbidden {
-		t.Fatalf("expected 403 when permChecker is nil and perms required, got %d", code)
+		t.Fatalf("expected 403 when permCheckers is empty and perms required, got %d", code)
 	}
+}
+
+func TestPermChecker_AllAndAnyModes(t *testing.T) {
+	t.Run("PermModeAll requires all checkers and short-circuits on false", func(t *testing.T) {
+		resetRouterState(t)
+		secondCalled := false
+		SetPermChecker(PermModeAll,
+			func(user *ginparam.UserInfo, perms ...string) bool {
+				return user.Role == "editor"
+			},
+			func(user *ginparam.UserInfo, perms ...string) bool {
+				secondCalled = true
+				return user.Status == "active"
+			},
+		)
+
+		gin.SetMode(gin.TestMode)
+		e := gin.New()
+		e.Use(func(c *gin.Context) {
+			ginparam.SetUserInfo(c, &ginparam.UserInfo{
+				UserID: "u-1",
+				Role:   c.GetHeader("X-Test-Role"),
+				Status: c.GetHeader("X-Test-Status"),
+			})
+			c.Next()
+		})
+		_ = MustAuthAPI(http.MethodGet, "/api/v1/item", func(c *gin.Context) {
+			c.String(http.StatusOK, "ok")
+		}, "item:read")
+		InitRouters(e, true)
+
+		// First checker fails -> second should not be called, 403 returned
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/item", nil)
+		req.Header.Set("X-Test-Role", "viewer")
+		req.Header.Set("X-Test-Status", "active")
+		w := httptest.NewRecorder()
+		e.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 when first checker fails, got %d", w.Code)
+		}
+		if secondCalled {
+			t.Fatalf("expected second checker not to be called when first fails in PermModeAll")
+		}
+
+		// First passes, second fails -> 403
+		req = httptest.NewRequest(http.MethodGet, "/api/v1/item", nil)
+		req.Header.Set("X-Test-Role", "editor")
+		req.Header.Set("X-Test-Status", "disabled")
+		w = httptest.NewRecorder()
+		e.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 when second checker fails, got %d", w.Code)
+		}
+
+		// Both pass -> 200
+		req = httptest.NewRequest(http.MethodGet, "/api/v1/item", nil)
+		req.Header.Set("X-Test-Role", "editor")
+		req.Header.Set("X-Test-Status", "active")
+		w = httptest.NewRecorder()
+		e.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("expected 200 when all checkers pass, got %d", w.Code)
+		}
+	})
+
+	t.Run("PermModeAny passes if any checker returns true and short-circuits", func(t *testing.T) {
+		resetRouterState(t)
+		secondCalled := false
+		UsePermChecker(
+			nil,
+			func(user *ginparam.UserInfo, perms ...string) bool {
+				return user.Role == "admin"
+			},
+			func(user *ginparam.UserInfo, perms ...string) bool {
+				secondCalled = true
+				return user.Extra != nil && user.Extra["vip"] == true
+			},
+		)
+		SetPermMode(PermModeAny)
+
+		gin.SetMode(gin.TestMode)
+		e := gin.New()
+		e.Use(func(c *gin.Context) {
+			extra := map[string]interface{}{}
+			if c.GetHeader("X-Test-VIP") == "true" {
+				extra["vip"] = true
+			}
+			ginparam.SetUserInfo(c, &ginparam.UserInfo{
+				UserID: "u-2",
+				Role:   c.GetHeader("X-Test-Role"),
+				Extra:  extra,
+			})
+			c.Next()
+		})
+		_ = MustAuthAPI(http.MethodGet, "/api/v1/vip", func(c *gin.Context) {
+			c.String(http.StatusOK, "ok")
+		}, "vip:read")
+		InitRouters(e, true)
+
+		// First checker passes -> short-circuit, 200
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/vip", nil)
+		req.Header.Set("X-Test-Role", "admin")
+		w := httptest.NewRecorder()
+		e.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("expected 200 when first checker passes, got %d", w.Code)
+		}
+		if secondCalled {
+			t.Fatalf("expected second checker not to be called when first passes in PermModeAny")
+		}
+
+		// First fails, second passes via Extra -> 200
+		req = httptest.NewRequest(http.MethodGet, "/api/v1/vip", nil)
+		req.Header.Set("X-Test-Role", "guest")
+		req.Header.Set("X-Test-VIP", "true")
+		w = httptest.NewRecorder()
+		e.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("expected 200 when second checker passes, got %d", w.Code)
+		}
+
+		// Both fail -> 403
+		req = httptest.NewRequest(http.MethodGet, "/api/v1/vip", nil)
+		req.Header.Set("X-Test-Role", "guest")
+		w = httptest.NewRecorder()
+		e.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 when all checkers fail, got %d", w.Code)
+		}
+	})
 }
 
 func TestWebserverCustomRouterOverride(t *testing.T) {

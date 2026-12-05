@@ -18,7 +18,14 @@ const (
 	AuthRequired
 )
 
-type PermChecker func(role string, perms ...string) bool
+type PermMode uint8
+
+const (
+	PermModeAll PermMode = iota // AND: all registered checkers must return true (default)
+	PermModeAny                 // OR: at least one registered checker must return true
+)
+
+type PermChecker func(user *ginparam.UserInfo, perms ...string) bool
 
 type API struct {
 	Method   string
@@ -31,11 +38,12 @@ type API struct {
 var (
 	registeredAPIs []API
 	authenticators []auth.Authenticator
-	permChecker    PermChecker
+	permCheckers   []PermChecker
+	permMode       = PermModeAll
 )
 
-// UseAuthenticators appends authenticators to the default router middleware chain.
-func UseAuthenticators(auths ...auth.Authenticator) {
+// UseAuthMiddleware appends authenticators to the default router middleware chain.
+func UseAuthMiddleware(auths ...auth.Authenticator) {
 	for _, a := range auths {
 		if a != nil {
 			authenticators = append(authenticators, a)
@@ -43,15 +51,31 @@ func UseAuthenticators(auths ...auth.Authenticator) {
 	}
 }
 
-// SetAuthenticators replaces the authenticators used by the default router.
-func SetAuthenticators(auths ...auth.Authenticator) {
+// SetAuthMiddleware replaces the authenticators used by the default router.
+func SetAuthMiddleware(auths ...auth.Authenticator) {
 	authenticators = nil
-	UseAuthenticators(auths...)
+	UseAuthMiddleware(auths...)
 }
 
-// SetPermChecker sets the role permission checker used by InitRouters.
-func SetPermChecker(fn PermChecker) {
-	permChecker = fn
+// SetPermMode sets how multiple permission checkers are combined (PermModeAll or PermModeAny).
+func SetPermMode(mode PermMode) {
+	permMode = mode
+}
+
+// UsePermChecker appends permission checkers to the default router.
+func UsePermChecker(checkers ...PermChecker) {
+	for _, fn := range checkers {
+		if fn != nil {
+			permCheckers = append(permCheckers, fn)
+		}
+	}
+}
+
+// SetPermChecker replaces the permission checkers and combination mode used by InitRouters.
+func SetPermChecker(mode PermMode, checkers ...PermChecker) {
+	permMode = mode
+	permCheckers = nil
+	UsePermChecker(checkers...)
 }
 
 func registerAPI(mode AuthMode, method, apiPath string, handler gin.HandlerFunc, perms ...string) error {
@@ -123,6 +147,26 @@ func (g *RouterGroup) MustAuthAPI(method, path string, handler gin.HandlerFunc, 
 	return MustAuthAPI(method, joinPaths(g.prefix, path), handler, perms...)
 }
 
+func checkPerms(user *ginparam.UserInfo, perms []string) bool {
+	if len(permCheckers) == 0 {
+		return len(perms) == 0
+	}
+	if permMode == PermModeAny {
+		for _, fn := range permCheckers {
+			if fn(user, perms...) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, fn := range permCheckers {
+		if !fn(user, perms...) {
+			return false
+		}
+	}
+	return true
+}
+
 func wrapAuthAndPerm(handler gin.HandlerFunc, perms []string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		user := ginparam.GetUserInfo(c)
@@ -131,26 +175,10 @@ func wrapAuthAndPerm(handler gin.HandlerFunc, perms []string) gin.HandlerFunc {
 			return
 		}
 
-		if permChecker != nil {
-			if !permChecker(user.Role, perms...) {
-				c.String(http.StatusForbidden, i18n.Sprintf("no permission"))
-				return
-			}
-		} else if len(perms) > 0 {
+		if !checkPerms(user, perms) {
 			c.String(http.StatusForbidden, i18n.Sprintf("no permission"))
 			return
 		}
 		handler(c)
-	}
-}
-
-// InitRouters mounts all registered APIs onto the gin engine.
-func InitRouters(e *gin.Engine, optionAuth bool) {
-	for _, r := range registeredAPIs {
-		callback := r.Callback
-		if r.AuthMode == AuthRequired || (r.AuthMode == AuthOptional && optionAuth) {
-			callback = wrapAuthAndPerm(r.Callback, r.Perms)
-		}
-		e.Handle(r.Method, r.Path, callback)
 	}
 }
