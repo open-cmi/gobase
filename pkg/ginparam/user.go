@@ -8,7 +8,6 @@ const userInfoKey = "user_info"
 type UserInfo struct {
 	UserID   string                 `json:"id"`
 	Username string                 `json:"username"`
-	Email    string                 `json:"email"`
 	Role     string                 `json:"role"`
 	Status   string                 `json:"status"`
 	Extra    map[string]interface{} `json:"extra,omitempty"`

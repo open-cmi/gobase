@@ -6,14 +6,25 @@ import (
 
 type RouterFunc func(*gin.Engine)
 
-var routers []RouterFunc
+var (
+	defaultRouter RouterFunc
+	customRouter  RouterFunc
+)
 
-func RegisterRouter(fn RouterFunc) {
-	if fn != nil {
-		routers = append(routers, fn)
-	}
+// SetDefaultRouter sets the built-in default router initializer.
+func SetDefaultRouter(fn RouterFunc) {
+	defaultRouter = fn
 }
 
-func GetRouters() []RouterFunc {
-	return routers
+// SetRouter sets a custom router initializer that overrides the default router.
+func SetRouter(fn RouterFunc) {
+	customRouter = fn
+}
+
+// GetRouter returns the active router initializer, preferring customRouter.
+func GetRouter() RouterFunc {
+	if customRouter != nil {
+		return customRouter
+	}
+	return defaultRouter
 }

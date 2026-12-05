@@ -62,7 +62,7 @@ func (s *Service) Error() <-chan error {
 }
 
 func (s *Service) Init() error {
-	for _, fn := range GetRouters() {
+	if fn := GetRouter(); fn != nil {
 		fn(s.Engine)
 	}
 

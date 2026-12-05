@@ -32,10 +32,9 @@ func TestUserInfo(t *testing.T) {
 		want := &UserInfo{
 			UserID:   "u-123",
 			Username: "alice",
-			Email:    "alice@example.com",
 			Role:     "admin",
 			Status:   "online",
-			Extra:    map[string]interface{}{"tenant": "t1"},
+			Extra:    map[string]interface{}{"tenant": "t1", "email": "123@123.com"},
 		}
 		SetUserInfo(c, want)
 
@@ -43,8 +42,8 @@ func TestUserInfo(t *testing.T) {
 		if got == nil {
 			t.Fatal("expected non-nil UserInfo")
 		}
-		if got.UserID != want.UserID || got.Username != want.Username || got.Email != want.Email ||
-			got.Role != want.Role || got.Status != want.Status || got.Extra["tenant"] != "t1" {
+		if got.UserID != want.UserID || got.Username != want.Username ||
+			got.Role != want.Role || got.Status != want.Status || got.Extra["tenant"] != "t1" || got.Extra["email"] != "123@123.com" {
 			t.Fatalf("got %+v, want %+v", got, want)
 		}
 	})
