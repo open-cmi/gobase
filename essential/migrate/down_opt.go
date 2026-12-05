@@ -4,7 +4,6 @@ import (
 	"fmt"
 
 	"github.com/jmoiron/sqlx"
-	"github.com/open-cmi/gobase/essential/logger"
 )
 
 // DownOpt down operation
@@ -50,7 +49,7 @@ func (o *DownOpt) Run() error {
 		return err
 	}
 	if len(migrations) == 0 {
-		logger.Debugf("no migration to down\n")
+		fmt.Printf("no migration to down\n")
 		return nil
 	}
 
@@ -61,7 +60,7 @@ func (o *DownOpt) Run() error {
 
 	for idx := len(migrations) - 1; idx >= 0 && count > 0; idx-- {
 		m := migrations[idx]
-		logger.Debugf("start to down migrate: %s %s\n", m.Seq, m.Description)
+		fmt.Printf("start to down migrate: %s %s\n", m.Seq, m.Description)
 
 		recordFn := func(exec sqlx.Execer) error {
 			dbexec := db.Rebind("DELETE FROM migrations WHERE seq = ?")
@@ -81,11 +80,20 @@ func (o *DownOpt) Run() error {
 		}
 
 		if err != nil {
-			logger.Errorf("migrate down failed: %s\n", err.Error())
+			fmt.Printf("migrate down failed: %s\n", err.Error())
 			return err
 		}
-		logger.Debugf("successfully!!\n")
+		fmt.Printf("successfully!!\n")
 		count--
+	}
+
+	// If all schema migrations were rolled back, also clear the upgrade watermark.
+	if o.Count == 0 || o.Count >= len(migrations) {
+		deleteSQL := db.Rebind("DELETE FROM migrations WHERE kind = ?")
+		if _, err = db.Exec(deleteSQL, KindUpgrade); err != nil {
+			fmt.Printf("clear upgrade watermark failed: %s\n", err.Error())
+			return err
+		}
 	}
 
 	return nil

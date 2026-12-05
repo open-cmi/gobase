@@ -80,7 +80,7 @@ func (o *ListOpt) Run() error {
 	}
 
 	for _, m := range migrations {
-		fmt.Printf("%s %s %s\n", m.Seq, m.Description, m.Ext)
+		fmt.Printf("%s %s %s %s\n", m.Seq, m.Description, m.Ext, m.normalizedKind())
 	}
 	return nil
 }

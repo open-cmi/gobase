@@ -2,9 +2,9 @@ package migrate
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/jmoiron/sqlx"
-	"github.com/open-cmi/gobase/essential/logger"
 )
 
 // UpOpt up operation
@@ -45,18 +45,18 @@ func (o *UpOpt) Run() error {
 	co := &CurrentOpt{
 		DB: o.DB,
 	}
-	migrations, err := co.getMigrationListWithError()
+	schemas, upgradeRow, latestSeq, err := co.getAllMigrationsWithError()
 	if err != nil {
 		return err
 	}
-
-	applied := make(map[string]bool, len(migrations))
-	for _, m := range migrations {
-		applied[m.Seq] = true
-	}
+	isFreshInstall := len(schemas) == 0 && upgradeRow == nil
 
 	lo := &ListOpt{}
 	filelist := lo.GetMigrationList()
+	if len(filelist) == 0 {
+		fmt.Printf("no migration to up\n")
+		return nil
+	}
 
 	limit := o.Count
 	if limit <= 0 {
@@ -64,20 +64,35 @@ func (o *UpOpt) Run() error {
 	}
 
 	ran := 0
+	var lastSkippedUpgrade *SeqInfo
+	maxRanSchemaSeq := ""
+
 	for idx := 0; idx < len(filelist) && ran < limit; idx++ {
 		fl := filelist[idx]
-		if fl.Ignore || applied[fl.Seq] {
+		if fl.Ignore {
 			continue
 		}
-		logger.Debugf("start to up migrate: %s %s\n", fl.Seq, fl.Description)
+
+		kind := fl.normalizedKind()
+		if isFreshInstall {
+			if kind == KindUpgrade {
+				u := fl
+				lastSkippedUpgrade = &u
+				continue
+			}
+		} else {
+			if strings.Compare(fl.Seq, latestSeq) <= 0 {
+				continue
+			}
+		}
+
+		fmt.Printf("start to up migrate: %s %s (%s)\n", fl.Seq, fl.Description, kind)
 
 		recordFn := func(exec sqlx.Execer) error {
-			if fl.AlterOpertion {
-				return nil
+			if kind == KindUpgrade {
+				return upsertUpgradeWatermark(exec, db, &fl)
 			}
-			dbexec := db.Rebind("INSERT INTO migrations(seq, description, ext) VALUES(?, ?, ?)")
-			_, execErr := exec.Exec(dbexec, fl.Seq, fl.Description, fl.Ext)
-			return execErr
+			return insertSchemaRecord(exec, db, &fl)
 		}
 
 		switch fl.Ext {
@@ -92,12 +107,50 @@ func (o *UpOpt) Run() error {
 		}
 
 		if err != nil {
-			logger.Errorf("migrate %s %s failed, error: %s\n", fl.Seq, fl.Description, err.Error())
+			fmt.Printf("migrate %s %s failed, error: %s\n", fl.Seq, fl.Description, err.Error())
 			return err
 		}
 
-		logger.Debugf("successfully!!\n")
+		if kind == KindSchema && fl.Seq > maxRanSchemaSeq {
+			maxRanSchemaSeq = fl.Seq
+		}
+		fmt.Printf("successfully!!\n")
 		ran++
 	}
+
+	// On a full fresh install, if there are skipped upgrades newer than the latest
+	// schema migration, record the latest skipped upgrade as the watermark so those
+	// historical upgrades will not run on subsequent startups.
+	if isFreshInstall && o.Count <= 0 && lastSkippedUpgrade != nil && strings.Compare(lastSkippedUpgrade.Seq, maxRanSchemaSeq) > 0 {
+		if err := upsertUpgradeWatermark(db, db, lastSkippedUpgrade); err != nil {
+			fmt.Printf("record upgrade watermark %s failed, error: %s\n", lastSkippedUpgrade.Seq, err.Error())
+			return err
+		}
+	}
+
 	return nil
+}
+
+func insertSchemaRecord(exec sqlx.Execer, db *sqlx.DB, fl *SeqInfo) error {
+	dbexec := db.Rebind("INSERT INTO migrations(seq, description, ext, kind) VALUES(?, ?, ?, ?)")
+	_, err := exec.Exec(dbexec, fl.Seq, fl.Description, fl.Ext, KindSchema)
+	return err
+}
+
+func upsertUpgradeWatermark(exec sqlx.Execer, db *sqlx.DB, fl *SeqInfo) error {
+	updateSQL := db.Rebind("UPDATE migrations SET seq = ?, description = ?, ext = ? WHERE kind = ?")
+	res, err := exec.Exec(updateSQL, fl.Seq, fl.Description, fl.Ext, KindUpgrade)
+	if err != nil {
+		return err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected > 0 {
+		return nil
+	}
+	insertSQL := db.Rebind("INSERT INTO migrations(seq, description, ext, kind) VALUES(?, ?, ?, ?)")
+	_, err = exec.Exec(insertSQL, fl.Seq, fl.Description, fl.Ext, KindUpgrade)
+	return err
 }

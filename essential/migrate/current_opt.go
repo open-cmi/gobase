@@ -35,42 +35,65 @@ func ensureMigrationsTable(db *sqlx.DB) error {
 	initSQL := `CREATE TABLE IF NOT EXISTS migrations (
 		seq varchar(14) UNIQUE NOT NULL,
 		description varchar(100) NOT NULL default '',
-		ext varchar(100) NOT NULL default 'sql'
+		ext varchar(100) NOT NULL default 'sql',
+		kind varchar(32) NOT NULL default 'schema'
 	)`
-	_, err := db.Exec(initSQL)
+	if _, err := db.Exec(initSQL); err != nil {
+		return err
+	}
+	// Auto-upgrade legacy migrations tables that lack the kind column.
+	rows, err := db.Query(`SELECT kind FROM migrations LIMIT 1`)
+	if err == nil {
+		_ = rows.Close()
+		return nil
+	}
+	_, err = db.Exec(`ALTER TABLE migrations ADD COLUMN kind varchar(32) NOT NULL DEFAULT 'schema'`)
 	return err
 }
 
-func (o *CurrentOpt) getMigrationListWithError() ([]SeqInfo, error) {
-	if err := ensureMigrationsTable(o.DB); err != nil {
-		return nil, err
+func (o *CurrentOpt) getAllMigrationsWithError() (schemas []SeqInfo, upgrade *SeqInfo, latestSeq string, err error) {
+	if err = ensureMigrationsTable(o.DB); err != nil {
+		return nil, nil, "", err
 	}
 
-	dbquery := `select seq, description, ext from migrations order by seq asc`
+	dbquery := `SELECT seq, description, ext, kind FROM migrations ORDER BY seq ASC`
 	r, err := o.DB.Query(dbquery)
 	if err != nil {
-		return nil, err
+		return nil, nil, "", err
 	}
 	defer r.Close()
 
-	var migrations []SeqInfo
 	for r.Next() {
 		var row SeqInfo
-		if err := r.Scan(&row.Seq, &row.Description, &row.Ext); err != nil {
-			return nil, err
+		if err = r.Scan(&row.Seq, &row.Description, &row.Ext, &row.Kind); err != nil {
+			return nil, nil, "", err
 		}
+		if row.Seq > latestSeq {
+			latestSeq = row.Seq
+		}
+		if row.Kind == KindUpgrade {
+			u := row
+			upgrade = &u
+			continue
+		}
+		row.Kind = KindSchema
 		if row.Ext == "go" {
 			row.Instance = GetInstanceFromSeq(row.Seq)
 			if row.Instance == nil {
 				fmt.Printf("\033[1;31;40mWarning\033[0m seq %s's Ext is go, but it's instance is not found\n", row.Seq)
 			}
 		}
-		migrations = append(migrations, row)
+		schemas = append(schemas, row)
 	}
-	if err := r.Err(); err != nil {
-		return nil, err
+	if err = r.Err(); err != nil {
+		return nil, nil, "", err
 	}
-	return migrations, nil
+	return schemas, upgrade, latestSeq, nil
+}
+
+func (o *CurrentOpt) getMigrationListWithError() ([]SeqInfo, error) {
+	schemas, _, _, err := o.getAllMigrationsWithError()
+	return schemas, err
 }
 
 // GetMigrationList get migration list
@@ -85,16 +108,19 @@ func (o *CurrentOpt) GetMigrationList() (migrations []SeqInfo) {
 
 // Run run
 func (o *CurrentOpt) Run() error {
-	migrations, err := o.getMigrationListWithError()
+	schemas, upgrade, _, err := o.getAllMigrationsWithError()
 	if err != nil {
 		return err
 	}
-	if len(migrations) == 0 {
+	if len(schemas) == 0 && upgrade == nil {
 		fmt.Printf("no migrations\n")
 		return nil
 	}
-	for _, m := range migrations {
+	for _, m := range schemas {
 		fmt.Printf("%s %s %s\n", m.Seq, m.Description, m.Ext)
+	}
+	if upgrade != nil {
+		fmt.Printf("upgrade watermark: %s %s %s\n", upgrade.Seq, upgrade.Description, upgrade.Ext)
 	}
 	return nil
 }
