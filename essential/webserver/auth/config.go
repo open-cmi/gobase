@@ -16,13 +16,9 @@ import (
 )
 
 const (
-	envJWTSecret      = "GOBASE_JWT_SECRET"
-	envSessionAuthKey = "GOBASE_SESSION_AUTH_KEY"
-	envSessionEncKey  = "GOBASE_SESSION_ENC_KEY"
-
-	legacyEnvJWTSecret      = "CMMNS_JWT_SECRET"
-	legacyEnvSessionAuthKey = "CMMNS_SESSION_AUTH_KEY"
-	legacyEnvSessionEncKey  = "CMMNS_SESSION_ENC_KEY"
+	envJWTSecret      = "JWT_SECRET"
+	envSessionAuthKey = "SESSION_AUTH_KEY"
+	envSessionEncKey  = "SESSION_ENC_KEY"
 )
 
 type Config struct {
@@ -54,10 +50,6 @@ func defaultSecretsFilePath() string {
 	p := filepath.Join(dataDir, ".auth-secrets.json")
 	if _, err := os.Stat(p); err == nil {
 		return p
-	}
-	legacy := filepath.Join(dataDir, ".cmmns-secrets.json")
-	if _, err := os.Stat(legacy); err == nil {
-		return legacy
 	}
 	return p
 }
@@ -166,11 +158,8 @@ func ensureSecrets() (jwtKey, authKey, encKey []byte, err error) {
 	ps := readPersistedSecrets(secPath)
 	dirty := false
 
-	resolve := func(envName, legacyEnvName, confVal string, persisted *string) (string, error) {
+	resolve := func(envName, confVal string, persisted *string) (string, error) {
 		if v := strings.TrimSpace(os.Getenv(envName)); v != "" {
-			return v, nil
-		}
-		if v := strings.TrimSpace(os.Getenv(legacyEnvName)); v != "" {
 			return v, nil
 		}
 		if v := strings.TrimSpace(confVal); v != "" {
@@ -188,15 +177,15 @@ func ensureSecrets() (jwtKey, authKey, encKey []byte, err error) {
 		return generated, nil
 	}
 
-	jwtRaw, err := resolve(envJWTSecret, legacyEnvJWTSecret, gConf.JWTSecret, &ps.JWTSecret)
+	jwtRaw, err := resolve(envJWTSecret, gConf.JWTSecret, &ps.JWTSecret)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	authRaw, err := resolve(envSessionAuthKey, legacyEnvSessionAuthKey, gConf.SessionAuthKey, &ps.SessionAuthKey)
+	authRaw, err := resolve(envSessionAuthKey, gConf.SessionAuthKey, &ps.SessionAuthKey)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	encRaw, err := resolve(envSessionEncKey, legacyEnvSessionEncKey, gConf.SessionEncKey, &ps.SessionEncKey)
+	encRaw, err := resolve(envSessionEncKey, gConf.SessionEncKey, &ps.SessionEncKey)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -230,5 +219,5 @@ func GetSessionKeys() (authKey, encKey []byte, err error) {
 }
 
 func init() {
-	config.RegisterConfig("auth", Parse, Save)
+	config.RegisterConfig("authenticator", Parse, Save)
 }

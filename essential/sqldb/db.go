@@ -104,5 +104,5 @@ func Close() {
 
 func init() {
 	config.RegisterConfig("sqldb", Parse, Save)
-	_ = initial.RegisterWithFini("sqldb", initial.PhaseDefault, func() error { return nil }, Close)
+	_ = initial.RegisterWithFini("sqldb", initial.PhaseEssential, func() error { return nil }, Close)
 }

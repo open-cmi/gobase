@@ -103,5 +103,5 @@ func Close() {
 }
 
 func init() {
-	_ = initial.RegisterWithFini("rdb", initial.PhaseDefault, func() error { return nil }, Close)
+	_ = initial.RegisterWithFini("rdb", initial.PhaseEssential, func() error { return nil }, Close)
 }

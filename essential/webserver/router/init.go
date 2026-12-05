@@ -3,7 +3,7 @@ package router
 import (
 	"github.com/gin-gonic/gin"
 	"github.com/open-cmi/gobase/essential/webserver"
-	"github.com/open-cmi/gobase/essential/webserver/router/middleware"
+	"github.com/open-cmi/gobase/essential/webserver/middleware"
 )
 
 // InitRouters mounts all registered APIs onto the gin engine.

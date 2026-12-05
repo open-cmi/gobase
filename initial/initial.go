@@ -1,7 +1,6 @@
 package initial
 
 import (
-	"errors"
 	"fmt"
 	"sort"
 
@@ -9,12 +8,13 @@ import (
 )
 
 const (
-	PhaseZero    = 0
-	PhaseDefault = 50
-	PhaseFinal   = 100
+	PhaseZero      = 0
+	PhaseEssential = 10
+	PhaseDefault   = 50
+	PhaseFinal     = 100
 )
 
-type Business struct {
+type business struct {
 	Init        func() error
 	Fini        func()
 	Priority    int
@@ -22,27 +22,26 @@ type Business struct {
 	initialized bool
 }
 
-var initiales []Business
+var businesses []business
 
 func Init() error {
 	var err error
 
-	sort.SliceStable(initiales, func(i int, j int) bool {
-		bz1 := initiales[i]
-		bz2 := initiales[j]
+	sort.SliceStable(businesses, func(i int, j int) bool {
+		bz1 := businesses[i]
+		bz2 := businesses[j]
 		return bz1.Priority < bz2.Priority
 	})
 
-	for i := range initiales {
-		bz := &initiales[i]
+	for i := range businesses {
+		bz := &businesses[i]
 		if bz.Init == nil {
 			bz.initialized = true
 			continue
 		}
 		err = bz.Init()
 		if err != nil {
-			errmsg := fmt.Sprintf("initial %s init failed: %s", bz.Name, err.Error())
-			return errors.New(errmsg)
+			return fmt.Errorf("module %s init failed: %s", bz.Name, err.Error())
 		}
 		bz.initialized = true
 	}
@@ -52,8 +51,8 @@ func Init() error {
 
 // Fini releases all initialized businesses in reverse initialization order.
 func Fini() {
-	for i := len(initiales) - 1; i >= 0; i-- {
-		bz := &initiales[i]
+	for i := len(businesses) - 1; i >= 0; i-- {
+		bz := &businesses[i]
 		if !bz.initialized || bz.Fini == nil {
 			continue
 		}
@@ -68,14 +67,14 @@ func Register(name string, priority int, fn func() error) error {
 
 // RegisterWithFini registers both Init and Fini callbacks for a business module.
 func RegisterWithFini(name string, priority int, initFn func() error, finiFn func()) error {
-	for i := range initiales {
-		bz := &initiales[i]
+	for i := range businesses {
+		bz := &businesses[i]
 		if bz.Name == name {
 			logger.Warnf("initial %s has been registered", name)
 		}
 	}
 
-	initiales = append(initiales, Business{
+	businesses = append(businesses, business{
 		Init:     initFn,
 		Fini:     finiFn,
 		Name:     name,

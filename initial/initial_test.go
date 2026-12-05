@@ -7,9 +7,9 @@ import (
 )
 
 func TestInitAndReverseFiniOrder(t *testing.T) {
-	orig := initiales
-	initiales = nil
-	defer func() { initiales = orig }()
+	orig := businesses
+	businesses = nil
+	defer func() { businesses = orig }()
 
 	var order []string
 	_ = RegisterWithFini("second", PhaseDefault, func() error {
@@ -47,9 +47,9 @@ func TestInitAndReverseFiniOrder(t *testing.T) {
 }
 
 func TestFiniSkipsUninitialized(t *testing.T) {
-	orig := initiales
-	initiales = nil
-	defer func() { initiales = orig }()
+	orig := businesses
+	businesses = nil
+	defer func() { businesses = orig }()
 
 	var finiCalled []string
 	_ = RegisterWithFini("ok", 1, func() error {
