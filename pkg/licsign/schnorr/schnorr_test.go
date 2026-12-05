@@ -165,14 +165,14 @@ func TestV3GlobPayload(t *testing.T) {
 	}
 	t.Logf("Gob 字节长度: %d\n", buf.Len())
 
-	payload := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString([]byte(buf.Bytes()))
+	prefix := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString([]byte(buf.Bytes()))
 	sig, err := signer.Sign([]byte(buf.Bytes()))
 	if err != nil {
 		t.Fatalf("Sign failed: %v", err)
 	}
-	output := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(sig)
-	t.Logf("licsign: %s\n", fmt.Sprintf("%s.%s", payload, output))
-	if err := verifier.Verify([]byte(payload), []byte(buf.Bytes())); err != nil {
+	suffix := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(sig)
+	t.Logf("licsign: %s\n", fmt.Sprintf("%s.%s", prefix, suffix))
+	if err := verifier.Verify([]byte(buf.Bytes()), sig); err != nil {
 		t.Fatalf("Verify failed: %v", err)
 	}
 }

@@ -3,6 +3,7 @@ package migrate
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/jmoiron/sqlx"
@@ -299,5 +300,53 @@ func TestDownPreservesDefaultCountZero(t *testing.T) {
 	}
 	if tableExists(t, db, "t1") {
 		t.Fatalf("expected t1 to be dropped when Count=0")
+	}
+}
+
+func TestGenerateOpt(t *testing.T) {
+	_ = setupMigrateTestState(t)
+
+	schemaDir := filepath.Join(t.TempDir(), "schema")
+	if err := NewGenerateOpt("api_token", "go", schemaDir).Run(); err != nil {
+		t.Fatalf("generate schema failed: %v", err)
+	}
+	entries, err := os.ReadDir(schemaDir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("expected 1 generated schema file, got %d (err=%v)", len(entries), err)
+	}
+	content, err := os.ReadFile(filepath.Join(schemaDir, entries[0].Name()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(content)
+	if !strings.Contains(text, "package schema") ||
+		!strings.Contains(text, "type ApiTokenInstance struct") ||
+		!strings.Contains(text, "migrate.RegisterSchema") ||
+		strings.Contains(text, "AlterOpertion") {
+		t.Fatalf("unexpected generated schema template:\n%s", text)
+	}
+
+	upgradeDir := filepath.Join(t.TempDir(), "upgrade")
+	if err := NewGenerateOptWithKind("license_add_model", "go", upgradeDir, KindUpgrade).Run(); err != nil {
+		t.Fatalf("generate upgrade failed: %v", err)
+	}
+	uEntries, err := os.ReadDir(upgradeDir)
+	if err != nil || len(uEntries) != 1 {
+		t.Fatalf("expected 1 generated upgrade file, got %d (err=%v)", len(uEntries), err)
+	}
+	uContent, err := os.ReadFile(filepath.Join(upgradeDir, uEntries[0].Name()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	uText := string(uContent)
+	if !strings.Contains(uText, "package upgrade") ||
+		!strings.Contains(uText, "type LicenseAddModelInstance struct") ||
+		!strings.Contains(uText, "migrate.RegisterUpgrade") ||
+		strings.Contains(uText, "AlterOpertion") {
+		t.Fatalf("unexpected generated upgrade template:\n%s", uText)
+	}
+
+	if err := NewGenerateOptWithKind("bad", "go", upgradeDir, "invalid").Run(); err == nil {
+		t.Fatalf("expected error for invalid kind")
 	}
 }

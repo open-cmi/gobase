@@ -12,7 +12,6 @@ import (
 
 	"github.com/open-cmi/gobase/essential/config"
 	"github.com/open-cmi/gobase/essential/logger"
-	"github.com/open-cmi/gobase/pkg/eyas"
 )
 
 const (
@@ -46,7 +45,7 @@ var (
 )
 
 func defaultSecretsFilePath() string {
-	dataDir := eyas.GetDataDir()
+	dataDir := os.TempDir()
 	p := filepath.Join(dataDir, ".auth-secrets.json")
 	if _, err := os.Stat(p); err == nil {
 		return p
