@@ -7,7 +7,7 @@ import (
 
 	"github.com/jmoiron/sqlx"
 	_ "github.com/mattn/go-sqlite3"
-	pkgmigrate "github.com/open-cmi/gobase/pkg/migrate"
+	"github.com/open-cmi/gobase/pkg/migrator"
 )
 
 type testScript struct {
@@ -31,7 +31,7 @@ func (m testScript) Down(db *sqlx.DB) error {
 func setupMigrateTestState(t *testing.T) *sqlx.DB {
 	t.Helper()
 	orig := defaultMigrator
-	defaultMigrator = pkgmigrate.New()
+	defaultMigrator = migrator.New()
 	t.Cleanup(func() {
 		defaultMigrator = orig
 	})

@@ -2,29 +2,29 @@ package migrate
 
 import (
 	"github.com/jmoiron/sqlx"
-	pkgmigrate "github.com/open-cmi/gobase/pkg/migrate"
+	"github.com/open-cmi/gobase/pkg/migrator"
 )
 
 const (
 	// KindSchema represents a main table/schema migration recorded in migrations.
-	KindSchema = pkgmigrate.KindSchema
+	KindSchema = migrator.KindSchema
 	// KindUpgrade represents an incremental upgrade migration tracked only by a single watermark row.
-	KindUpgrade = pkgmigrate.KindUpgrade
+	KindUpgrade = migrator.KindUpgrade
 )
 
 // Type aliases preserve full source and type compatibility with pkg/migrate.
 type (
-	Script      = pkgmigrate.Script
-	SeqInfo     = pkgmigrate.SeqInfo
-	Migrator    = pkgmigrate.Migrator
-	CurrentOpt  = pkgmigrate.CurrentOpt
-	ListOpt     = pkgmigrate.ListOpt
-	UpOpt       = pkgmigrate.UpOpt
-	DownOpt     = pkgmigrate.DownOpt
-	GenerateOpt = pkgmigrate.GenerateOpt
+	Script      = migrator.Script
+	SeqInfo     = migrator.SeqInfo
+	Migrator    = migrator.Migrator
+	CurrentOpt  = migrator.CurrentOpt
+	ListOpt     = migrator.ListOpt
+	UpOpt       = migrator.UpOpt
+	DownOpt     = migrator.DownOpt
+	GenerateOpt = migrator.GenerateOpt
 )
 
-var defaultMigrator = pkgmigrate.New()
+var defaultMigrator = migrator.New()
 
 // Default returns the default global Migrator instance.
 func Default() *Migrator {
@@ -73,15 +73,15 @@ func NewDownOpt(db *sqlx.DB, format string, input string, count int) *DownOpt {
 
 // NewGenerateOpt creates a GenerateOpt for schema migrations.
 func NewGenerateOpt(name string, format string, output string) *GenerateOpt {
-	return pkgmigrate.NewGenerateOpt(name, format, output)
+	return migrator.NewGenerateOpt(name, format, output)
 }
 
 // NewGenerateOptWithKind creates a GenerateOpt with the given migration kind.
 func NewGenerateOptWithKind(name string, format string, output string, kind string) *GenerateOpt {
-	return pkgmigrate.NewGenerateOptWithKind(name, format, output, kind)
+	return migrator.NewGenerateOptWithKind(name, format, output, kind)
 }
 
 // ExecGoMigrate executes a Go migration instance.
 func ExecGoMigrate(db *sqlx.DB, si *SeqInfo, updown string) error {
-	return pkgmigrate.ExecGoMigrate(db, si, updown)
+	return migrator.ExecGoMigrate(db, si, updown)
 }

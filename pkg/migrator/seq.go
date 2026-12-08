@@ -1,4 +1,4 @@
-package migrate
+package migrator
 
 import "github.com/jmoiron/sqlx"
 
