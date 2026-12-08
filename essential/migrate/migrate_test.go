@@ -10,95 +10,57 @@ import (
 	"github.com/open-cmi/gobase/pkg/migrator"
 )
 
-type testScript struct {
-	table string
-	ran   *int
-}
-
-func (m testScript) Up(db *sqlx.DB) error {
-	if m.ran != nil {
-		*m.ran++
-	}
-	_, err := db.Exec("CREATE TABLE IF NOT EXISTS " + m.table + " (id INTEGER PRIMARY KEY)")
-	return err
-}
-
-func (m testScript) Down(db *sqlx.DB) error {
-	_, err := db.Exec("DROP TABLE IF EXISTS " + m.table)
-	return err
-}
-
-func setupMigrateTestState(t *testing.T) *sqlx.DB {
+func resetRegistryForTest(t *testing.T) {
 	t.Helper()
-	orig := defaultMigrator
-	defaultMigrator = migrator.New()
+	regMu.Lock()
+	origOrder := regOrder
+	origMap := regMap
+	regOrder = nil
+	regMap = make(map[string]*RegisteredMigrator)
+	regMu.Unlock()
+
 	t.Cleanup(func() {
-		defaultMigrator = orig
+		regMu.Lock()
+		regOrder = origOrder
+		regMap = origMap
+		regMu.Unlock()
 	})
-
-	db, err := sqlx.Open("sqlite3", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	return db
 }
 
-func tableExists(t *testing.T, db *sqlx.DB, name string) bool {
-	t.Helper()
-	var cnt int
-	err := db.Get(&cnt, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name=$1", name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return cnt > 0
-}
+func TestRegisterAndResolveMigrators(t *testing.T) {
+	resetRegistryForTest(t)
 
-func TestDefaultWrapperLifecycle(t *testing.T) {
-	db := setupMigrateTestState(t)
+	m1 := migrator.New()
+	m2 := migrator.New()
 
-	if Default() == nil {
-		t.Fatalf("expected non-nil Default() migrator")
+	RegisterMigrator("sqldb", m1, func() (*sqlx.DB, func(), error) { return nil, nil, nil })
+	RegisterMigrator("cfgstore", m2, func() (*sqlx.DB, func(), error) { return nil, nil, nil })
+
+	if rm, ok := GetMigrator("cfgstore"); !ok || rm.Migrator != m2 {
+		t.Fatalf("expected cfgstore migrator to be registered")
 	}
 
-	ranSchema, ranUpgrade := 0, 0
-	RegisterSchema(&SeqInfo{Seq: "20260101", Description: "users", Ext: "go", Instance: testScript{table: "users", ran: &ranSchema}})
-	RegisterUpgrade(&SeqInfo{Seq: "20260102", Description: "users_upgrade", Ext: "go", Instance: testScript{table: "u1", ran: &ranUpgrade}})
-
-	if list := NewListOpt("go", "").GetMigrationList(); len(list) != 2 {
-		t.Fatalf("expected 2 registered migrations, got %d", len(list))
+	all := Migrators()
+	if len(all) != 2 || all[0].Name != "sqldb" || all[1].Name != "cfgstore" {
+		t.Fatalf("unexpected migrator order: %+v", all)
 	}
 
-	if err := NewUpOpt(db, "go", "", 0).Run(); err != nil {
-		t.Fatalf("Up failed: %v", err)
-	}
-	if ranSchema != 1 || ranUpgrade != 0 {
-		t.Fatalf("expected ranSchema=1 ranUpgrade=0 on fresh install, got %d %d", ranSchema, ranUpgrade)
-	}
-	if !tableExists(t, db, "users") {
-		t.Fatalf("expected users table to exist")
+	resolvedAll, err := ResolveMigrators("")
+	if err != nil || len(resolvedAll) != 2 {
+		t.Fatalf("ResolveMigrators('') = %d, err=%v", len(resolvedAll), err)
 	}
 
-	if cur := NewCurrentOpt(db).GetMigrationList(); len(cur) != 1 || cur[0].Seq != "20260101" {
-		t.Fatalf("expected 1 current schema migration, got %+v", cur)
+	resolvedNamed, err := ResolveMigrators("cfgstore")
+	if err != nil || len(resolvedNamed) != 1 || resolvedNamed[0].Name != "cfgstore" {
+		t.Fatalf("ResolveMigrators('cfgstore') = %+v, err=%v", resolvedNamed, err)
 	}
 
-	if err := NewDownOpt(db, "go", "", 0).Run(); err != nil {
-		t.Fatalf("Down failed: %v", err)
-	}
-	if tableExists(t, db, "users") {
-		t.Fatalf("expected users table to be dropped")
+	if _, err := ResolveMigrators("missing"); err == nil {
+		t.Fatalf("expected error for unknown migrator")
 	}
 }
 
-func TestRegisterAndGenerateWrappers(t *testing.T) {
-	_ = setupMigrateTestState(t)
-
-	Register(&SeqInfo{Seq: "20260101", Description: "a", Ext: "go", Instance: testScript{table: "a"}})
-	if GetInstanceFromSeq("20260101") == nil {
-		t.Fatalf("expected GetInstanceFromSeq to find registered migration")
-	}
-
+func TestNewGenerateOpt(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "schema")
 	if err := NewGenerateOpt("api_token", "go", dir).Run(); err != nil {
 		t.Fatalf("NewGenerateOpt failed: %v", err)

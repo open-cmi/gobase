@@ -3,9 +3,9 @@ package sqldb
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 
 	"github.com/open-cmi/gobase/essential/config"
+	"github.com/open-cmi/gobase/essential/migrate"
 	"github.com/open-cmi/gobase/initial"
 	"github.com/open-cmi/gobase/pkg/database/postgresdb"
 	"github.com/open-cmi/gobase/pkg/database/sqlitedb"
@@ -35,14 +35,6 @@ func GetDB() *sqlx.DB {
 		return nil
 	}
 	return gConfDB.Unsafe()
-}
-
-func LikePlaceHolder(holderIndex int) string {
-	return fmt.Sprintf("'%%' || $%d || '%%'", holderIndex)
-}
-
-func PlaceHolder(holderIndex int) string {
-	return fmt.Sprintf("$%d", holderIndex)
 }
 
 // Parse db init
@@ -105,4 +97,7 @@ func Close() {
 func init() {
 	config.RegisterConfig("sqldb", Parse, Save)
 	_ = initial.RegisterWithFini("sqldb", initial.PhaseEssential, func() error { return nil }, Close)
+	migrate.RegisterMigrator(migrate.DefaultMigratorName, defaultMigrator, func() (*sqlx.DB, func(), error) {
+		return GetDB(), nil, nil
+	})
 }

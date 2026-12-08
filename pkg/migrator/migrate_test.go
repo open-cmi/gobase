@@ -317,7 +317,7 @@ func TestGenerateOpt(t *testing.T) {
 	text := string(content)
 	if !strings.Contains(text, "package schema") ||
 		!strings.Contains(text, "type ApiTokenInstance struct") ||
-		!strings.Contains(text, "migrate.RegisterSchema") ||
+		!strings.Contains(text, "sqldb.RegisterSchema") ||
 		strings.Contains(text, "AlterOpertion") {
 		t.Fatalf("unexpected generated schema template:\n%s", text)
 	}
@@ -337,7 +337,7 @@ func TestGenerateOpt(t *testing.T) {
 	uText := string(uContent)
 	if !strings.Contains(uText, "package upgrade") ||
 		!strings.Contains(uText, "type LicenseAddModelInstance struct") ||
-		!strings.Contains(uText, "migrate.RegisterUpgrade") ||
+		!strings.Contains(uText, "sqldb.RegisterUpgrade") ||
 		strings.Contains(uText, "AlterOpertion") {
 		t.Fatalf("unexpected generated upgrade template:\n%s", uText)
 	}

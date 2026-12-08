@@ -2,13 +2,13 @@ package down
 
 import (
 	"flag"
+	"fmt"
 	"os"
 
 	"github.com/open-cmi/gobase/essential/cli"
 	"github.com/open-cmi/gobase/essential/config"
 	"github.com/open-cmi/gobase/essential/logger"
 	"github.com/open-cmi/gobase/essential/migrate"
-	"github.com/open-cmi/gobase/essential/sqldb"
 )
 
 type DownCommand struct {
@@ -21,15 +21,16 @@ func (c *DownCommand) Synopsis() string {
 }
 
 func (c *DownCommand) Run() error {
-
 	var format string
 	var input string
 	var count int
+	var migratorName string
 	downCmd := flag.NewFlagSet("down", flag.ExitOnError)
 	downCmd.StringVar(&configfile, "config", configfile, "config file")
 	downCmd.StringVar(&format, "format", format, "format, go or sql")
 	downCmd.StringVar(&input, "input", input, "if use sql, should specify sql directory")
 	downCmd.IntVar(&count, "count", count, "migrate count")
+	downCmd.StringVar(&migratorName, "migrator", migrate.DefaultMigratorName, "migrator name to roll back")
 
 	err := downCmd.Parse(os.Args[2:])
 	if err != nil {
@@ -50,9 +51,25 @@ func (c *DownCommand) Run() error {
 		return err
 	}
 
-	downopt := migrate.NewDownOpt(sqldb.GetDB(), format, input, count)
-	err = downopt.Run()
-	return err
+	rm, ok := migrate.GetMigrator(migratorName)
+	if !ok {
+		return fmt.Errorf("unknown migrator %q", migratorName)
+	}
+	if rm.OpenDB == nil {
+		return fmt.Errorf("migrator %q has no DB provider", migratorName)
+	}
+	db, cleanup, err := rm.OpenDB()
+	if cleanup != nil {
+		defer cleanup()
+	}
+	if err != nil {
+		return err
+	}
+	if db == nil {
+		return fmt.Errorf("migrator %q returned nil DB", migratorName)
+	}
+
+	return rm.Migrator.NewDownOpt(db, format, input, count).Run()
 }
 
 func init() {

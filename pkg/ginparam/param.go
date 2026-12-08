@@ -6,12 +6,12 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/open-cmi/gobase/pkg/types"
+	"github.com/open-cmi/gobase/pkg/sqlhelper"
 )
 
-// ListOption 类型别名，指向 types.ListOption
-type ListOption = types.ListOption
-type OrderItem = types.OrderItem
+// ListOption 类型别名，指向 sqlhelper.ListOption
+type ListOption = sqlhelper.ListOption
+type OrderItem = sqlhelper.OrderItem
 
 const maxPageSize = 1000
 

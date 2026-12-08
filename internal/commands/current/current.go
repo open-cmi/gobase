@@ -2,13 +2,13 @@ package current
 
 import (
 	"flag"
+	"fmt"
 	"os"
 
 	"github.com/open-cmi/gobase/essential/cli"
 	"github.com/open-cmi/gobase/essential/config"
 	"github.com/open-cmi/gobase/essential/logger"
 	"github.com/open-cmi/gobase/essential/migrate"
-	"github.com/open-cmi/gobase/essential/sqldb"
 )
 
 type CurrentCommand struct {
@@ -20,9 +20,28 @@ func (c *CurrentCommand) Synopsis() string {
 	return "print current migrations in database"
 }
 
+func runCurrentTarget(rm *migrate.RegisteredMigrator) error {
+	if rm.OpenDB == nil {
+		return nil
+	}
+	db, cleanup, err := rm.OpenDB()
+	if cleanup != nil {
+		defer cleanup()
+	}
+	if err != nil {
+		return err
+	}
+	if db == nil {
+		return nil
+	}
+	return rm.Migrator.NewCurrentOpt(db).Run()
+}
+
 func (c *CurrentCommand) Run() error {
+	var migratorName string
 	currentCmd := flag.NewFlagSet("current", flag.ExitOnError)
 	currentCmd.StringVar(&configfile, "config", configfile, "config file")
+	currentCmd.StringVar(&migratorName, "migrator", "all", "migrator name to inspect (default: all)")
 
 	err := currentCmd.Parse(os.Args[2:])
 	if err != nil {
@@ -43,10 +62,19 @@ func (c *CurrentCommand) Run() error {
 		return err
 	}
 
-	opt := migrate.NewCurrentOpt(sqldb.GetDB())
-
-	err = opt.Run()
-	return err
+	targets, err := migrate.ResolveMigrators(migratorName)
+	if err != nil {
+		return err
+	}
+	for _, rm := range targets {
+		if len(targets) > 1 {
+			fmt.Printf("=== migrator: %s ===\n", rm.Name)
+		}
+		if err := runCurrentTarget(rm); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func init() {

@@ -1,4 +1,4 @@
-package sqldb
+package sqlhelper
 
 import (
 	"database/sql/driver"
@@ -6,9 +6,17 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
-
-	"github.com/open-cmi/gobase/pkg/types"
 )
+
+// PlaceHolder returns a positional SQL placeholder ($1, $2, ...).
+func PlaceHolder(holderIndex int) string {
+	return fmt.Sprintf("$%d", holderIndex)
+}
+
+// LikePlaceHolder returns a SQL LIKE placeholder expression ('%' || $N || '%').
+func LikePlaceHolder(holderIndex int) string {
+	return fmt.Sprintf("'%%' || $%d || '%%'", holderIndex)
+}
 
 // JSONStringMap implements sql.Scanner and driver.Valuer for PostgreSQL JSONB map[string]string columns.
 type JSONStringMap map[string]string
@@ -218,11 +226,18 @@ func GetNamedUpsertSetClauses(columns []string, excludes ...string) string {
 	return strings.Join(res, ", ")
 }
 
-// OrderItem 排序项类型别名
-type OrderItem = types.OrderItem
+// OrderItem 排序项定义
+type OrderItem struct {
+	Field string `json:"field"` // 排序字段名
+	Order string `json:"order"` // 排序方向: "asc" 或 "desc" (不区分大小写，默认 "desc")
+}
 
-// ListOption 查询参数类型别名
-type ListOption = types.ListOption
+// ListOption 查询参数定义
+type ListOption struct {
+	Page     int
+	PageSize int
+	Orders   []OrderItem
+}
 
 // BuildPageClause 生成分页子句: LIMIT ? OFFSET ?
 func BuildPageClause(page, pageSize int) string {

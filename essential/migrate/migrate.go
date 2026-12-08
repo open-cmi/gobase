@@ -1,18 +1,101 @@
 package migrate
 
 import (
+	"fmt"
+	"strings"
+	"sync"
+
 	"github.com/jmoiron/sqlx"
 	"github.com/open-cmi/gobase/pkg/migrator"
 )
 
 const (
+	// DefaultMigratorName is the name of the default sqldb migrator.
+	DefaultMigratorName = "sqldb"
 	// KindSchema represents a main table/schema migration recorded in migrations.
 	KindSchema = migrator.KindSchema
 	// KindUpgrade represents an incremental upgrade migration tracked only by a single watermark row.
 	KindUpgrade = migrator.KindUpgrade
 )
 
-// Type aliases preserve full source and type compatibility with pkg/migrate.
+// DBProvider opens or returns a *sqlx.DB for migration execution, along with
+// an optional cleanup callback (may be nil) invoked when done.
+type DBProvider func() (*sqlx.DB, func(), error)
+
+// RegisteredMigrator binds a named Migrator to its DBProvider.
+type RegisteredMigrator struct {
+	Name     string
+	Migrator *Migrator
+	OpenDB   DBProvider
+}
+
+var (
+	regMu    sync.RWMutex
+	regOrder []string
+	regMap   = make(map[string]*RegisteredMigrator)
+)
+
+// RegisterMigrator registers a named Migrator and its DBProvider.
+// Panics if name is empty or m is nil. Preserves insertion order; re-registering
+// the same name updates it in place.
+func RegisterMigrator(name string, m *Migrator, openDB DBProvider) {
+	if name == "" {
+		panic("migrate: cannot register migrator with empty name")
+	}
+	if m == nil {
+		panic("migrate: cannot register nil migrator")
+	}
+	regMu.Lock()
+	defer regMu.Unlock()
+	if _, exists := regMap[name]; !exists {
+		regOrder = append(regOrder, name)
+	}
+	regMap[name] = &RegisteredMigrator{
+		Name:     name,
+		Migrator: m,
+		OpenDB:   openDB,
+	}
+}
+
+// GetMigrator returns a registered migrator by name.
+func GetMigrator(name string) (*RegisteredMigrator, bool) {
+	regMu.RLock()
+	defer regMu.RUnlock()
+	rm, ok := regMap[name]
+	return rm, ok
+}
+
+// Migrators returns all registered migrators in registration order.
+func Migrators() []*RegisteredMigrator {
+	regMu.RLock()
+	defer regMu.RUnlock()
+	out := make([]*RegisteredMigrator, 0, len(regOrder))
+	for _, name := range regOrder {
+		if rm, ok := regMap[name]; ok {
+			out = append(out, rm)
+		}
+	}
+	return out
+}
+
+// ResolveMigrators resolves name ("", "all", or a specific migrator name)
+// into an ordered slice of RegisteredMigrator.
+func ResolveMigrators(name string) ([]*RegisteredMigrator, error) {
+	if name == "" || name == "all" {
+		return Migrators(), nil
+	}
+	rm, ok := GetMigrator(name)
+	if !ok {
+		regMu.RLock()
+		avail := make([]string, len(regOrder))
+		copy(avail, regOrder)
+		regMu.RUnlock()
+		return nil, fmt.Errorf("unknown migrator %q (available: %s)", name, strings.Join(avail, ", "))
+	}
+	return []*RegisteredMigrator{rm}, nil
+}
+
+// Type aliases preserve compatibility with pkg/migrator.
 type (
 	Script      = migrator.Script
 	SeqInfo     = migrator.SeqInfo
@@ -23,53 +106,6 @@ type (
 	DownOpt     = migrator.DownOpt
 	GenerateOpt = migrator.GenerateOpt
 )
-
-var defaultMigrator = migrator.New()
-
-// Default returns the default global Migrator instance.
-func Default() *Migrator {
-	return defaultMigrator
-}
-
-// Register registers a Go migration on the default global Migrator.
-func Register(seq *SeqInfo) {
-	defaultMigrator.Register(seq)
-}
-
-// RegisterSchema registers a main schema Go migration on the default global Migrator.
-func RegisterSchema(seq *SeqInfo) {
-	defaultMigrator.RegisterSchema(seq)
-}
-
-// RegisterUpgrade registers an upgrade Go migration on the default global Migrator.
-func RegisterUpgrade(seq *SeqInfo) {
-	defaultMigrator.RegisterUpgrade(seq)
-}
-
-// GetInstanceFromSeq returns the Script instance matching seq from the default global Migrator.
-func GetInstanceFromSeq(seq string) Script {
-	return defaultMigrator.GetInstanceFromSeq(seq)
-}
-
-// NewCurrentOpt creates a CurrentOpt bound to the default global Migrator.
-func NewCurrentOpt(db *sqlx.DB) *CurrentOpt {
-	return defaultMigrator.NewCurrentOpt(db)
-}
-
-// NewListOpt creates a ListOpt bound to the default global Migrator.
-func NewListOpt(format string, input string) *ListOpt {
-	return defaultMigrator.NewListOpt(format, input)
-}
-
-// NewUpOpt creates an UpOpt bound to the default global Migrator.
-func NewUpOpt(db *sqlx.DB, format string, input string, count int) *UpOpt {
-	return defaultMigrator.NewUpOpt(db, format, input, count)
-}
-
-// NewDownOpt creates a DownOpt bound to the default global Migrator.
-func NewDownOpt(db *sqlx.DB, format string, input string, count int) *DownOpt {
-	return defaultMigrator.NewDownOpt(db, format, input, count)
-}
 
 // NewGenerateOpt creates a GenerateOpt for schema migrations.
 func NewGenerateOpt(name string, format string, output string) *GenerateOpt {

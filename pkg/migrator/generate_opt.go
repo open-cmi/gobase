@@ -13,7 +13,7 @@ var goSchemaTemplate string = `package __PACKAGE__
 
 import (
 	"github.com/jmoiron/sqlx"
-	"github.com/open-cmi/gobase/essential/migrate"
+	"github.com/open-cmi/gobase/essential/sqldb"
 )
 
 // __INSTANCE__ migrate
@@ -40,7 +40,7 @@ func (mi __INSTANCE__) Down(db *sqlx.DB) error {
 }
 
 func init() {
-	migrate.RegisterSchema(&migrate.SeqInfo{
+	sqldb.RegisterSchema(&sqldb.SeqInfo{
 		Seq:         "__SEQ__",
 		Description: "__NAME__",
 		Ext:         "go",
@@ -54,7 +54,7 @@ var goUpgradeTemplate string = `package __PACKAGE__
 
 import (
 	"github.com/jmoiron/sqlx"
-	"github.com/open-cmi/gobase/essential/migrate"
+	"github.com/open-cmi/gobase/essential/sqldb"
 )
 
 // __INSTANCE__ migrate
@@ -76,7 +76,7 @@ func (mi __INSTANCE__) Down(db *sqlx.DB) error {
 }
 
 func init() {
-	migrate.RegisterUpgrade(&migrate.SeqInfo{
+	sqldb.RegisterUpgrade(&sqldb.SeqInfo{
 		Seq:         "__SEQ__",
 		Description: "__NAME__",
 		Ext:         "go",

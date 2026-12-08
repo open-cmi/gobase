@@ -10,7 +10,6 @@ import (
 	"github.com/open-cmi/gobase/essential/config"
 	"github.com/open-cmi/gobase/essential/logger"
 	"github.com/open-cmi/gobase/essential/migrate"
-	"github.com/open-cmi/gobase/essential/sqldb"
 	"github.com/open-cmi/gobase/essential/webserver"
 	"github.com/open-cmi/gobase/initial"
 )
@@ -72,9 +71,12 @@ func (c *RunCommand) Run() error {
 		return err
 	}
 
-	if db := sqldb.GetDB(); db != nil {
-		if err := migrate.NewUpOpt(db, "go", "", 0).Run(); err != nil {
-			logger.Errorf("migrate up failed: %s\n", err.Error())
+	for _, rm := range migrate.Migrators() {
+		if rm.OpenDB == nil {
+			continue
+		}
+		if err := runMigratorUp(rm); err != nil {
+			logger.Errorf("migrate up (%s) failed: %s\n", rm.Name, err.Error())
 			return err
 		}
 	}
@@ -88,6 +90,20 @@ func (c *RunCommand) Run() error {
 
 	logger.Infof("server started successfully, press Ctrl+C to stop\n")
 	return Wait()
+}
+
+func runMigratorUp(rm *migrate.RegisteredMigrator) error {
+	db, cleanup, err := rm.OpenDB()
+	if cleanup != nil {
+		defer cleanup()
+	}
+	if err != nil {
+		return err
+	}
+	if db == nil {
+		return nil
+	}
+	return rm.Migrator.NewUpOpt(db, "go", "", 0).Run()
 }
 
 func init() {

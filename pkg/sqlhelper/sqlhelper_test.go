@@ -1,9 +1,7 @@
-package sqldb
+package sqlhelper
 
 import (
 	"testing"
-
-	"github.com/open-cmi/gobase/pkg/types"
 )
 
 type BaseInfo struct {
@@ -70,7 +68,7 @@ func TestPageAndOrderClauses(t *testing.T) {
 	}
 
 	// 2. Multi-field Order clause
-	items := []types.OrderItem{
+	items := []OrderItem{
 		{Field: "created_time", Order: "desc"},
 		{Field: "username", Order: "ASC"},
 	}
@@ -81,7 +79,7 @@ func TestPageAndOrderClauses(t *testing.T) {
 	}
 
 	// 3. Multi-field with invalid injection & duplicate
-	itemsWithBad := []types.OrderItem{
+	itemsWithBad := []OrderItem{
 		{Field: "created_time", Order: "desc"},
 		{Field: "drop table users", Order: "desc"},
 		{Field: "created_time", Order: "asc"},               // 重复字段跳过
@@ -94,13 +92,13 @@ func TestPageAndOrderClauses(t *testing.T) {
 	}
 
 	// 4. Order clause (all invalid fields)
-	invClause := BuildOrderClause([]types.OrderItem{{Field: "foo", Order: "desc"}}, allowedFields)
+	invClause := BuildOrderClause([]OrderItem{{Field: "foo", Order: "desc"}}, allowedFields)
 	if invClause != "" {
 		t.Errorf("BuildOrderClause with invalid field should be empty, got %q", invClause)
 	}
 
 	// 5. Final clause with ListOption
-	queryParam := types.ListOption{
+	queryParam := ListOption{
 		Page:     1,
 		PageSize: 25,
 		Orders:   items,
