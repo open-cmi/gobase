@@ -126,3 +126,21 @@ func TestPageAndOrderClauses(t *testing.T) {
 		t.Errorf("BuildSingleFinalClause = %q, want %q", singleFinal, " ORDER BY username desc LIMIT 10 OFFSET 0")
 	}
 }
+
+func TestLikeHelpers(t *testing.T) {
+	if got := EscapeLike("user_1!50%"); got != "user!_1!!50!%" {
+		t.Fatalf("EscapeLike = %q, want %q", got, "user!_1!!50!%")
+	}
+	if got := LikeContains("a_b%"); got != "%a!_b!%%" {
+		t.Fatalf("LikeContains = %q, want %q", got, "%a!_b!%%")
+	}
+	if got := LikePrefix("10.0_"); got != "10.0!_%" {
+		t.Fatalf("LikePrefix = %q, want %q", got, "10.0!_%")
+	}
+	if got := LikeSuffix(".log%"); got != "%.log!%" {
+		t.Fatalf("LikeSuffix = %q, want %q", got, "%.log!%")
+	}
+	if got := LikeExpr("username"); got != "username LIKE ? ESCAPE '!'" {
+		t.Fatalf("LikeExpr = %q, want %q", got, "username LIKE ? ESCAPE '!'")
+	}
+}

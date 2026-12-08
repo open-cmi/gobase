@@ -8,14 +8,32 @@ import (
 	"strings"
 )
 
-// PlaceHolder returns a positional SQL placeholder ($1, $2, ...).
-func PlaceHolder(holderIndex int) string {
-	return fmt.Sprintf("$%d", holderIndex)
+// LikeEscapeChar is the ANSI SQL escape character used in LIKE ... ESCAPE '!'.
+const LikeEscapeChar = "!"
+
+// EscapeLike escapes LIKE wildcards (!, %, _) using '!' so user input is matched literally.
+func EscapeLike(s string) string {
+	return strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(s)
 }
 
-// LikePlaceHolder returns a SQL LIKE placeholder expression ('%' || $N || '%').
-func LikePlaceHolder(holderIndex int) string {
-	return fmt.Sprintf("'%%' || $%d || '%%'", holderIndex)
+// LikeContains builds a literal substring-match pattern ("%escaped%").
+func LikeContains(s string) string {
+	return "%" + EscapeLike(s) + "%"
+}
+
+// LikePrefix builds a literal prefix-match pattern ("escaped%").
+func LikePrefix(s string) string {
+	return EscapeLike(s) + "%"
+}
+
+// LikeSuffix builds a literal suffix-match pattern ("%escaped").
+func LikeSuffix(s string) string {
+	return "%" + EscapeLike(s)
+}
+
+// LikeExpr returns "col LIKE ? ESCAPE '!'" for use with EscapeLike/LikeContains/LikePrefix/LikeSuffix.
+func LikeExpr(col string) string {
+	return col + " LIKE ? ESCAPE '!'"
 }
 
 // JSONStringMap implements sql.Scanner and driver.Valuer for PostgreSQL JSONB map[string]string columns.
