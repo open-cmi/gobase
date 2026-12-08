@@ -9,27 +9,31 @@ import (
 
 // ListOpt list operation
 type ListOpt struct {
-	Input  string
-	Format string
+	Input    string
+	Format   string
+	Migrator *Migrator
 }
 
-func NewListOpt(format string, input string) *ListOpt {
+func NewListOpt(format string, input string, m *Migrator) *ListOpt {
 	return &ListOpt{
-		Input:  input,
-		Format: format,
+		Input:    input,
+		Format:   format,
+		Migrator: m,
 	}
 }
 
 // GetMigrationList get migration list
 func (o *ListOpt) GetMigrationList() (migrations []SeqInfo) {
-
-	if MigrateMode == "go" {
-		return GoMigrationList
+	if resolveFormat(o.Format) == "go" {
+		if o.Migrator == nil {
+			return nil
+		}
+		return o.Migrator.List()
 	}
 
-	files, err := os.ReadDir(MigrateDir)
+	files, err := os.ReadDir(o.Input)
 	if err != nil {
-		return
+		return nil
 	}
 	for _, finfo := range files {
 		if finfo.IsDir() {
@@ -53,8 +57,7 @@ func (o *ListOpt) GetMigrationList() (migrations []SeqInfo) {
 	}
 	if len(migrations) != 0 {
 		sort.SliceStable(migrations, func(i, j int) bool {
-			cmp := strings.Compare(migrations[i].Seq, migrations[j].Seq)
-			return cmp == -1
+			return strings.Compare(migrations[i].Seq, migrations[j].Seq) == -1
 		})
 	}
 	return migrations
@@ -62,17 +65,6 @@ func (o *ListOpt) GetMigrationList() (migrations []SeqInfo) {
 
 // Run list operation run
 func (o *ListOpt) Run() error {
-
-	if o.Format == "" || o.Format == "go" {
-		SetMigrateMode("go")
-	} else {
-		SetMigrateMode("sql")
-	}
-
-	if o.Input != "" {
-		SetMigrateDir(o.Input)
-	}
-
 	migrations := o.GetMigrationList()
 	if len(migrations) == 0 {
 		fmt.Printf("no migrations found\n")

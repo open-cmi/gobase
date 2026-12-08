@@ -8,33 +8,26 @@ import (
 
 // DownOpt down operation
 type DownOpt struct {
-	DB     *sqlx.DB
-	Format string
-	Input  string
-	Count  int
+	DB       *sqlx.DB
+	Format   string
+	Input    string
+	Count    int
+	Migrator *Migrator
 }
 
-func NewDownOpt(db *sqlx.DB, format string, input string, count int) *DownOpt {
+func NewDownOpt(db *sqlx.DB, format string, input string, count int, m *Migrator) *DownOpt {
 	return &DownOpt{
-		DB:     db,
-		Input:  input,
-		Format: format,
-		Count:  count,
+		DB:       db,
+		Input:    input,
+		Format:   format,
+		Count:    count,
+		Migrator: m,
 	}
 }
 
 // Run down operation
 func (o *DownOpt) Run() error {
-	if o.Format == "" || o.Format == "go" {
-		SetMigrateMode("go")
-	} else {
-		SetMigrateMode("sql")
-		if o.Input != "" {
-			SetMigrateDir(o.Input)
-		}
-	}
-
-	release, err := acquireMigrateLock(o.DB)
+	release, err := acquireMigrateLock(o.Migrator, o.DB)
 	if err != nil {
 		return err
 	}
@@ -42,7 +35,8 @@ func (o *DownOpt) Run() error {
 
 	db := o.DB
 	co := &CurrentOpt{
-		DB: db,
+		DB:       db,
+		Migrator: o.Migrator,
 	}
 	migrations, err := co.getMigrationListWithError()
 	if err != nil {
@@ -70,7 +64,7 @@ func (o *DownOpt) Run() error {
 
 		switch m.Ext {
 		case "sql":
-			err = execSQLMigrateWithTx(db, &m, "down", recordFn)
+			err = execSQLMigrateWithTx(db, o.Input, &m, "down", recordFn)
 		case "go":
 			if err = ExecGoMigrate(db, &m, "down"); err == nil {
 				err = recordFn(db)

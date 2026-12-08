@@ -9,23 +9,15 @@ import (
 
 // CurrentOpt get current migration
 type CurrentOpt struct {
-	DB *sqlx.DB
+	DB       *sqlx.DB
+	Migrator *Migrator
 }
 
-func NewCurrentOpt(db *sqlx.DB) *CurrentOpt {
+func NewCurrentOpt(db *sqlx.DB, m *Migrator) *CurrentOpt {
 	return &CurrentOpt{
-		DB: db,
+		DB:       db,
+		Migrator: m,
 	}
-}
-
-// GetInstanceFromSeq get instance from seq
-func GetInstanceFromSeq(seq string) DBMigration {
-	for _, ins := range GoMigrationList {
-		if ins.Seq == seq {
-			return ins.Instance
-		}
-	}
-	return nil
 }
 
 func ensureMigrationsTable(db *sqlx.DB) error {
@@ -78,7 +70,9 @@ func (o *CurrentOpt) getAllMigrationsWithError() (schemas []SeqInfo, upgrade *Se
 		}
 		row.Kind = KindSchema
 		if row.Ext == "go" {
-			row.Instance = GetInstanceFromSeq(row.Seq)
+			if o.Migrator != nil {
+				row.Instance = o.Migrator.GetInstanceFromSeq(row.Seq)
+			}
 			if row.Instance == nil {
 				fmt.Printf("\033[1;31;40mWarning\033[0m seq %s's Ext is go, but it's instance is not found\n", row.Seq)
 			}

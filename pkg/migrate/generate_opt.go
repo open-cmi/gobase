@@ -154,11 +154,7 @@ func (g *GenerateOpt) Run() error {
 		return fmt.Errorf("invalid migrate kind %q, expected %q or %q", kind, KindSchema, KindUpgrade)
 	}
 
-	if g.Format == "" || g.Format == "go" {
-		SetMigrateMode("go")
-	} else {
-		SetMigrateMode("sql")
-	}
+	mode := resolveFormat(g.Format)
 
 	if g.Output == "" {
 		return fmt.Errorf("must specify output directory")
@@ -167,19 +163,18 @@ func (g *GenerateOpt) Run() error {
 	if err := os.MkdirAll(g.Output, 0755); err != nil {
 		return err
 	}
-	SetMigrateDir(g.Output)
 
 	t := time.Now()
 	date := fmt.Sprintf("%4d%02d%02d%02d%02d%02d", t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second())
-	if MigrateMode == "go" {
+	if mode == "go" {
 		wfile := fmt.Sprintf("%s_%s.go", date, g.Name)
-		wfilepath := filepath.Join(MigrateDir, wfile)
+		wfilepath := filepath.Join(g.Output, wfile)
 		content := goSchemaTemplate
 		if kind == KindUpgrade {
 			content = goUpgradeTemplate
 		}
 		replacer := strings.NewReplacer(
-			"__PACKAGE__", resolvePackageName(MigrateDir),
+			"__PACKAGE__", resolvePackageName(g.Output),
 			"__INSTANCE__", toInstanceName(g.Name),
 			"__SEQ__", date,
 			"__NAME__", g.Name,
@@ -191,14 +186,14 @@ func (g *GenerateOpt) Run() error {
 		}
 	} else {
 		upfile := fmt.Sprintf("%s_%s.up.sql", date, g.Name)
-		wfilepath := filepath.Join(MigrateDir, upfile)
+		wfilepath := filepath.Join(g.Output, upfile)
 		if err := os.WriteFile(wfilepath, []byte(sqlup), 0644); err != nil {
 			fmt.Printf("create file failed in migrations\n")
 			return err
 		}
 
 		downfile := fmt.Sprintf("%s_%s.down.sql", date, g.Name)
-		wfilepath = filepath.Join(MigrateDir, downfile)
+		wfilepath = filepath.Join(g.Output, downfile)
 		if err := os.WriteFile(wfilepath, []byte(sqldown), 0644); err != nil {
 			fmt.Printf("create file failed in migrations\n")
 			return err

@@ -1,48 +1,87 @@
 package migrate
 
 import (
-	"fmt"
-	"sort"
-	"strings"
+	"github.com/jmoiron/sqlx"
+	pkgmigrate "github.com/open-cmi/gobase/pkg/migrate"
 )
 
-// Register registers a Go migration and panics on invalid or duplicate sequence numbers.
-// If seq.Kind is empty, it defaults to KindSchema.
+const (
+	// KindSchema represents a main table/schema migration recorded in migrations.
+	KindSchema = pkgmigrate.KindSchema
+	// KindUpgrade represents an incremental upgrade migration tracked only by a single watermark row.
+	KindUpgrade = pkgmigrate.KindUpgrade
+)
+
+// Type aliases preserve full source and type compatibility with pkg/migrate.
+type (
+	Script      = pkgmigrate.Script
+	SeqInfo     = pkgmigrate.SeqInfo
+	Migrator    = pkgmigrate.Migrator
+	CurrentOpt  = pkgmigrate.CurrentOpt
+	ListOpt     = pkgmigrate.ListOpt
+	UpOpt       = pkgmigrate.UpOpt
+	DownOpt     = pkgmigrate.DownOpt
+	GenerateOpt = pkgmigrate.GenerateOpt
+)
+
+var defaultMigrator = pkgmigrate.New()
+
+// Default returns the default global Migrator instance.
+func Default() *Migrator {
+	return defaultMigrator
+}
+
+// Register registers a Go migration on the default global Migrator.
 func Register(seq *SeqInfo) {
-	if seq == nil || seq.Seq == "" {
-		panic("migrate: cannot register nil or empty seq")
-	}
-	if seq.Kind == "" {
-		seq.Kind = KindSchema
-	} else if seq.Kind != KindSchema && seq.Kind != KindUpgrade {
-		panic(fmt.Sprintf("migrate: invalid migration kind %q for seq %s", seq.Kind, seq.Seq))
-	}
-	for _, existing := range GoMigrationList {
-		if existing.Seq == seq.Seq {
-			panic(fmt.Sprintf("migrate: duplicate migration seq %s (%s and %s)", seq.Seq, existing.Description, seq.Description))
-		}
-	}
-	GoMigrationList = append(GoMigrationList, *seq)
-	sort.SliceStable(GoMigrationList, func(i, j int) bool {
-		cmp := strings.Compare(GoMigrationList[i].Seq, GoMigrationList[j].Seq)
-		return cmp == -1
-	})
+	defaultMigrator.Register(seq)
 }
 
-// RegisterSchema registers a main schema Go migration.
+// RegisterSchema registers a main schema Go migration on the default global Migrator.
 func RegisterSchema(seq *SeqInfo) {
-	if seq == nil {
-		panic("migrate: cannot register nil or empty seq")
-	}
-	seq.Kind = KindSchema
-	Register(seq)
+	defaultMigrator.RegisterSchema(seq)
 }
 
-// RegisterUpgrade registers an upgrade Go migration (skipped on fresh install, tracked by watermark).
+// RegisterUpgrade registers an upgrade Go migration on the default global Migrator.
 func RegisterUpgrade(seq *SeqInfo) {
-	if seq == nil {
-		panic("migrate: cannot register nil or empty seq")
-	}
-	seq.Kind = KindUpgrade
-	Register(seq)
+	defaultMigrator.RegisterUpgrade(seq)
+}
+
+// GetInstanceFromSeq returns the Script instance matching seq from the default global Migrator.
+func GetInstanceFromSeq(seq string) Script {
+	return defaultMigrator.GetInstanceFromSeq(seq)
+}
+
+// NewCurrentOpt creates a CurrentOpt bound to the default global Migrator.
+func NewCurrentOpt(db *sqlx.DB) *CurrentOpt {
+	return defaultMigrator.NewCurrentOpt(db)
+}
+
+// NewListOpt creates a ListOpt bound to the default global Migrator.
+func NewListOpt(format string, input string) *ListOpt {
+	return defaultMigrator.NewListOpt(format, input)
+}
+
+// NewUpOpt creates an UpOpt bound to the default global Migrator.
+func NewUpOpt(db *sqlx.DB, format string, input string, count int) *UpOpt {
+	return defaultMigrator.NewUpOpt(db, format, input, count)
+}
+
+// NewDownOpt creates a DownOpt bound to the default global Migrator.
+func NewDownOpt(db *sqlx.DB, format string, input string, count int) *DownOpt {
+	return defaultMigrator.NewDownOpt(db, format, input, count)
+}
+
+// NewGenerateOpt creates a GenerateOpt for schema migrations.
+func NewGenerateOpt(name string, format string, output string) *GenerateOpt {
+	return pkgmigrate.NewGenerateOpt(name, format, output)
+}
+
+// NewGenerateOptWithKind creates a GenerateOpt with the given migration kind.
+func NewGenerateOptWithKind(name string, format string, output string, kind string) *GenerateOpt {
+	return pkgmigrate.NewGenerateOptWithKind(name, format, output, kind)
+}
+
+// ExecGoMigrate executes a Go migration instance.
+func ExecGoMigrate(db *sqlx.DB, si *SeqInfo, updown string) error {
+	return pkgmigrate.ExecGoMigrate(db, si, updown)
 }

@@ -9,8 +9,8 @@ const (
 	KindUpgrade = "upgrade"
 )
 
-// DBMigration is the strongly-typed interface for Go migrations operating on *sqlx.DB.
-type DBMigration interface {
+// Script is the strongly-typed interface for Go migrations operating on *sqlx.DB.
+type Script interface {
 	Up(db *sqlx.DB) error
 	Down(db *sqlx.DB) error
 }
@@ -21,7 +21,7 @@ type SeqInfo struct {
 	Description string
 	Ext         string
 	Kind        string // KindSchema (default) or KindUpgrade
-	Instance    DBMigration
+	Instance    Script
 	Ignore      bool // Ignore this migration, do not run it
 }
 

@@ -9,33 +9,26 @@ import (
 
 // UpOpt up operation
 type UpOpt struct {
-	DB     *sqlx.DB
-	Input  string
-	Format string
-	Count  int
+	DB       *sqlx.DB
+	Input    string
+	Format   string
+	Count    int
+	Migrator *Migrator
 }
 
-func NewUpOpt(db *sqlx.DB, format string, input string, count int) *UpOpt {
+func NewUpOpt(db *sqlx.DB, format string, input string, count int, m *Migrator) *UpOpt {
 	return &UpOpt{
-		DB:     db,
-		Input:  input,
-		Format: format,
-		Count:  count,
+		DB:       db,
+		Input:    input,
+		Format:   format,
+		Count:    count,
+		Migrator: m,
 	}
 }
 
 // Run up operation run
 func (o *UpOpt) Run() error {
-	if o.Format == "" || o.Format == "go" {
-		SetMigrateMode("go")
-	} else {
-		SetMigrateMode("sql")
-		if o.Input != "" {
-			SetMigrateDir(o.Input)
-		}
-	}
-
-	release, err := acquireMigrateLock(o.DB)
+	release, err := acquireMigrateLock(o.Migrator, o.DB)
 	if err != nil {
 		return err
 	}
@@ -43,7 +36,8 @@ func (o *UpOpt) Run() error {
 
 	db := o.DB
 	co := &CurrentOpt{
-		DB: o.DB,
+		DB:       o.DB,
+		Migrator: o.Migrator,
 	}
 	schemas, upgradeRow, latestSeq, err := co.getAllMigrationsWithError()
 	if err != nil {
@@ -51,7 +45,11 @@ func (o *UpOpt) Run() error {
 	}
 	isFreshInstall := len(schemas) == 0 && upgradeRow == nil
 
-	lo := &ListOpt{}
+	lo := &ListOpt{
+		Input:    o.Input,
+		Format:   o.Format,
+		Migrator: o.Migrator,
+	}
 	filelist := lo.GetMigrationList()
 	if len(filelist) == 0 {
 		fmt.Printf("no migration to up\n")
@@ -97,7 +95,7 @@ func (o *UpOpt) Run() error {
 
 		switch fl.Ext {
 		case "sql":
-			err = execSQLMigrateWithTx(db, &fl, "up", recordFn)
+			err = execSQLMigrateWithTx(db, o.Input, &fl, "up", recordFn)
 		case "go":
 			if err = ExecGoMigrate(db, &fl, "up"); err == nil {
 				err = recordFn(db)

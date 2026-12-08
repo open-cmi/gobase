@@ -11,25 +11,16 @@ import (
 	"github.com/jmoiron/sqlx"
 )
 
-// MigrateMode mode
-var MigrateMode string = "go"
-
-// MigrateDir migreate dir
-var MigrateDir string = ""
-
-// SetMigrateMode set migrate mode
-func SetMigrateMode(mode string) {
-	MigrateMode = mode
+func resolveFormat(format string) string {
+	if format == "" || format == "go" {
+		return "go"
+	}
+	return "sql"
 }
 
-// SetMigrateDir set migrate directory
-func SetMigrateDir(dir string) {
-	MigrateDir = dir
-}
-
-func readSQLMigrateFile(si *SeqInfo, updown string) (string, error) {
+func readSQLMigrateFile(dir string, si *SeqInfo, updown string) (string, error) {
 	sqlfile := si.Seq + "_" + si.Description + "." + updown + "." + si.Ext
-	sqlfilepath := filepath.Join(MigrateDir, sqlfile)
+	sqlfilepath := filepath.Join(dir, sqlfile)
 
 	if _, err := os.Stat(sqlfilepath); err != nil {
 		return "", fmt.Errorf("migrate file %s is not existing", sqlfilepath)
@@ -61,17 +52,17 @@ func execSQLStatements(exec sqlx.Execer, sqlContent string) error {
 	return nil
 }
 
-// ExecSQLMigrate exec sql mod
-func ExecSQLMigrate(db *sqlx.DB, si *SeqInfo, updown string) error {
-	sqlContent, err := readSQLMigrateFile(si, updown)
+// ExecSQLMigrate executes a SQL migration file from dir.
+func ExecSQLMigrate(db *sqlx.DB, dir string, si *SeqInfo, updown string) error {
+	sqlContent, err := readSQLMigrateFile(dir, si, updown)
 	if err != nil {
 		return err
 	}
 	return execSQLStatements(db, sqlContent)
 }
 
-func execSQLMigrateWithTx(db *sqlx.DB, si *SeqInfo, updown string, recordFn func(exec sqlx.Execer) error) error {
-	sqlContent, err := readSQLMigrateFile(si, updown)
+func execSQLMigrateWithTx(db *sqlx.DB, dir string, si *SeqInfo, updown string, recordFn func(exec sqlx.Execer) error) error {
+	sqlContent, err := readSQLMigrateFile(dir, si, updown)
 	if err != nil {
 		return err
 	}
@@ -92,7 +83,7 @@ func execSQLMigrateWithTx(db *sqlx.DB, si *SeqInfo, updown string, recordFn func
 	return tx.Commit()
 }
 
-// ExecGoMigrate exec go migrate
+// ExecGoMigrate executes a Go migration instance.
 func ExecGoMigrate(db *sqlx.DB, si *SeqInfo, updown string) error {
 	if si == nil || si.Instance == nil {
 		return errors.New("go migrate instance is nil")
