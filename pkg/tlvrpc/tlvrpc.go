@@ -50,6 +50,20 @@ type Header struct {
 // For FlagPush, the return value is ignored.
 type HandlerFunc func(ctx context.Context, msgType uint16, payload []byte) ([]byte, error)
 
+// MethodHandlerFunc handles incoming ProtocolVersionV2 Request or Push frames routed by method name.
+type MethodHandlerFunc func(ctx context.Context, method string, params json.RawMessage) (any, error)
+
+type v2Request struct {
+	Method string `json:"method"`
+	Params any    `json:"params,omitempty"`
+}
+
+type v2Response struct {
+	Ret  int             `json:"ret"`
+	Msg  string          `json:"msg,omitempty"`
+	Data json.RawMessage `json:"data,omitempty"`
+}
+
 type Config struct {
 	Name           string
 	Network        string        // "tcp" or "unix", default "tcp"
@@ -81,8 +95,9 @@ type Client struct {
 	seq        uint32
 	pendingMu  sync.Mutex
 	pending    map[uint32]chan response
-	handlersMu sync.RWMutex
-	handlers   map[uint16]HandlerFunc
+	handlersMu     sync.RWMutex
+	handlers       map[uint16]HandlerFunc
+	methodHandlers map[string]MethodHandlerFunc
 
 	stopOnce sync.Once
 	stopCh   chan struct{}
@@ -103,10 +118,11 @@ func NewClient(cfg Config) *Client {
 		cfg.MaxPayload = DefaultMaxPayload
 	}
 	return &Client{
-		cfg:      cfg,
-		pending:  make(map[uint32]chan response),
-		handlers: make(map[uint16]HandlerFunc),
-		stopCh:   make(chan struct{}),
+		cfg:            cfg,
+		pending:        make(map[uint32]chan response),
+		handlers:       make(map[uint16]HandlerFunc),
+		methodHandlers: make(map[string]MethodHandlerFunc),
+		stopCh:         make(chan struct{}),
 	}
 }
 
@@ -125,6 +141,13 @@ func NewConnClient(conn net.Conn, cfg Config) *Client {
 func (c *Client) RegisterHandler(msgType uint16, fn HandlerFunc) {
 	c.handlersMu.Lock()
 	c.handlers[msgType] = fn
+	c.handlersMu.Unlock()
+}
+
+// RegisterMethodHandler registers a handler for incoming ProtocolVersionV2 requests routed by method name.
+func (c *Client) RegisterMethodHandler(method string, fn MethodHandlerFunc) {
+	c.handlersMu.Lock()
+	c.methodHandlers[method] = fn
 	c.handlersMu.Unlock()
 }
 
@@ -173,12 +196,50 @@ func (c *Client) Call(ctx context.Context, msgType uint16, payload []byte) ([]by
 	return resp.data, nil
 }
 
+// CallMethod sends a ProtocolVersionV2 FlagRequest with {"method": ..., "params": ...}
+// and unmarshals the V2 response data into out (if non-nil).
+func (c *Client) CallMethod(ctx context.Context, method string, params any, out any) error {
+	if method == "" {
+		return errors.New("tlvrpc: empty method")
+	}
+	payload, err := json.Marshal(v2Request{
+		Method: method,
+		Params: params,
+	})
+	if err != nil {
+		return err
+	}
+	resp, err := c.callFrameVer(ctx, 0, FlagRequest, ProtocolVersionV2, payload)
+	if err != nil {
+		return err
+	}
+	data := resp.data
+	if resp.version == ProtocolVersionV2 {
+		var v2 v2Response
+		if err := json.Unmarshal(resp.data, &v2); err != nil {
+			return err
+		}
+		if v2.Ret != 0 {
+			return errors.New(v2.Msg)
+		}
+		data = v2.Data
+	}
+	if out != nil && len(data) > 0 {
+		return json.Unmarshal(data, out)
+	}
+	return nil
+}
+
 func (c *Client) ping(ctx context.Context) error {
 	_, err := c.callFrame(ctx, 0, FlagPing, nil)
 	return err
 }
 
 func (c *Client) callFrame(ctx context.Context, msgType uint16, flags uint8, payload []byte) (response, error) {
+	return c.callFrameVer(ctx, msgType, flags, ProtocolVersion, payload)
+}
+
+func (c *Client) callFrameVer(ctx context.Context, msgType uint16, flags uint8, ver uint8, payload []byte) (response, error) {
 	if uint32(len(payload)) > c.cfg.MaxPayload {
 		return response{}, ErrPayloadLarge
 	}
@@ -190,7 +251,7 @@ func (c *Client) callFrame(ctx context.Context, msgType uint16, flags uint8, pay
 	c.pending[seq] = ch
 	c.pendingMu.Unlock()
 
-	if err := c.writeFrame(msgType, flags, seq, payload); err != nil {
+	if err := c.writeFrameVer(msgType, flags, ver, seq, payload); err != nil {
 		c.removePending(seq)
 		return response{}, err
 	}
@@ -231,6 +292,10 @@ func (c *Client) failAllPending() {
 }
 
 func (c *Client) writeFrame(msgType uint16, flags uint8, seq uint32, payload []byte) error {
+	return c.writeFrameVer(msgType, flags, ProtocolVersion, seq, payload)
+}
+
+func (c *Client) writeFrameVer(msgType uint16, flags uint8, ver uint8, seq uint32, payload []byte) error {
 	c.connMu.RLock()
 	conn := c.conn
 	connected := c.connected
@@ -243,7 +308,7 @@ func (c *Client) writeFrame(msgType uint16, flags uint8, seq uint32, payload []b
 	frame := make([]byte, HeaderSize+len(payload))
 	binary.BigEndian.PutUint16(frame[0:2], msgType)
 	frame[2] = flags
-	frame[3] = ProtocolVersion
+	frame[3] = ver
 	binary.BigEndian.PutUint32(frame[4:8], seq)
 	binary.BigEndian.PutUint32(frame[8:12], uint32(len(payload)))
 	copy(frame[HeaderSize:], payload)
@@ -328,6 +393,10 @@ func (c *Client) dispatch(hdr Header, payload []byte) {
 			_ = c.writeFrame(hdr.Type, FlagPong, hdr.Seq, nil)
 		}()
 	case FlagRequest, FlagPush:
+		if hdr.Ver == ProtocolVersionV2 {
+			c.dispatchV2(hdr, payload)
+			return
+		}
 		c.handlersMu.RLock()
 		fn := c.handlers[hdr.Type]
 		c.handlersMu.RUnlock()
@@ -341,6 +410,62 @@ func (c *Client) dispatch(hdr Header, payload []byte) {
 			}
 		}()
 	}
+}
+
+func (c *Client) writeV2Response(hdr Header, ret int, msg string, data json.RawMessage) {
+	body, err := json.Marshal(v2Response{
+		Ret:  ret,
+		Msg:  msg,
+		Data: data,
+	})
+	if err != nil {
+		return
+	}
+	_ = c.writeFrameVer(hdr.Type, FlagResponse, ProtocolVersionV2, hdr.Seq, body)
+}
+
+func (c *Client) dispatchV2(hdr Header, payload []byte) {
+	var req struct {
+		Method string          `json:"method"`
+		Params json.RawMessage `json:"params"`
+	}
+	if err := json.Unmarshal(payload, &req); err != nil || req.Method == "" {
+		if hdr.Flags == FlagRequest {
+			go c.writeV2Response(hdr, 1, "invalid or missing method", nil)
+		}
+		return
+	}
+
+	c.handlersMu.RLock()
+	fn := c.methodHandlers[req.Method]
+	c.handlersMu.RUnlock()
+	if fn == nil {
+		if hdr.Flags == FlagRequest {
+			go c.writeV2Response(hdr, 1, "method not found", nil)
+		}
+		return
+	}
+
+	go func() {
+		res, err := fn(context.Background(), req.Method, req.Params)
+		if hdr.Flags != FlagRequest {
+			return
+		}
+		if err != nil {
+			c.writeV2Response(hdr, 1, err.Error(), nil)
+			return
+		}
+		var data json.RawMessage
+		if res != nil {
+			b, merr := json.Marshal(res)
+			if merr != nil {
+				c.writeV2Response(hdr, 1, merr.Error(), nil)
+				return
+			}
+			data = b
+		}
+		c.writeV2Response(hdr, 0, "ok", data)
+	}()
 }
 
 func (c *Client) closeConn(reason error) {

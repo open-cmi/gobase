@@ -22,8 +22,9 @@ type Server struct {
 	lnMu sync.Mutex
 	ln   net.Listener
 
-	handlersMu sync.RWMutex
-	handlers   map[uint16]HandlerFunc
+	handlersMu     sync.RWMutex
+	handlers       map[uint16]HandlerFunc
+	methodHandlers map[string]MethodHandlerFunc
 
 	clientsMu sync.RWMutex
 	clients   map[*Client]struct{}
@@ -41,10 +42,11 @@ func NewServer(cfg ServerConfig) *Server {
 		cfg.MaxPayload = DefaultMaxPayload
 	}
 	return &Server{
-		cfg:      cfg,
-		handlers: make(map[uint16]HandlerFunc),
-		clients:  make(map[*Client]struct{}),
-		stopCh:   make(chan struct{}),
+		cfg:            cfg,
+		handlers:       make(map[uint16]HandlerFunc),
+		methodHandlers: make(map[string]MethodHandlerFunc),
+		clients:        make(map[*Client]struct{}),
+		stopCh:         make(chan struct{}),
 	}
 }
 
@@ -57,6 +59,19 @@ func (s *Server) RegisterHandler(msgType uint16, fn HandlerFunc) {
 	s.clientsMu.RLock()
 	for c := range s.clients {
 		c.RegisterHandler(msgType, fn)
+	}
+	s.clientsMu.RUnlock()
+}
+
+// RegisterMethodHandler registers a ProtocolVersionV2 method handler applied to all accepted connections.
+func (s *Server) RegisterMethodHandler(method string, fn MethodHandlerFunc) {
+	s.handlersMu.Lock()
+	s.methodHandlers[method] = fn
+	s.handlersMu.Unlock()
+
+	s.clientsMu.RLock()
+	for c := range s.clients {
+		c.RegisterMethodHandler(method, fn)
 	}
 	s.clientsMu.RUnlock()
 }
@@ -109,6 +124,9 @@ func (s *Server) handleConn(conn net.Conn) {
 	s.handlersMu.RLock()
 	for msgType, fn := range s.handlers {
 		client.RegisterHandler(msgType, fn)
+	}
+	for method, fn := range s.methodHandlers {
+		client.RegisterMethodHandler(method, fn)
 	}
 	s.handlersMu.RUnlock()
 

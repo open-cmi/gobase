@@ -2,6 +2,7 @@ package tlvrpc
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"sync"
@@ -233,5 +234,51 @@ func TestPingTimeoutReconnectsAndCallsOnConnected(t *testing.T) {
 	case <-connectedCh:
 	case <-time.After(6 * time.Second):
 		t.Fatal("timeout waiting for reconnect OnConnected after ping timeout")
+	}
+}
+
+func TestV2CallMethod(t *testing.T) {
+	c1, c2 := net.Pipe()
+	defer c1.Close()
+	defer c2.Close()
+
+	a := NewConnClient(c1, Config{Name: "A"})
+	b := NewConnClient(c2, Config{Name: "B"})
+	defer a.Close()
+	defer b.Close()
+
+	b.RegisterMethodHandler("xdebug.sink.set", func(_ context.Context, method string, params json.RawMessage) (any, error) {
+		var req struct {
+			Enable bool `json:"enable"`
+		}
+		if err := json.Unmarshal(params, &req); err != nil {
+			return nil, err
+		}
+		return map[string]any{"method": method, "enabled": req.Enable}, nil
+	})
+	b.RegisterMethodHandler("fail.method", func(_ context.Context, _ string, _ json.RawMessage) (any, error) {
+		return nil, errors.New("boom")
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	var out struct {
+		Method  string `json:"method"`
+		Enabled bool   `json:"enabled"`
+	}
+	if err := a.CallMethod(ctx, "xdebug.sink.set", map[string]bool{"enable": true}, &out); err != nil {
+		t.Fatalf("CallMethod failed: %v", err)
+	}
+	if out.Method != "xdebug.sink.set" || !out.Enabled {
+		t.Fatalf("unexpected out: %+v", out)
+	}
+
+	if err := a.CallMethod(ctx, "fail.method", nil, nil); err == nil || err.Error() != "boom" {
+		t.Fatalf("expected 'boom', got %v", err)
+	}
+
+	if err := a.CallMethod(ctx, "unknown.method", nil, nil); err == nil || err.Error() != "method not found" {
+		t.Fatalf("expected 'method not found', got %v", err)
 	}
 }
