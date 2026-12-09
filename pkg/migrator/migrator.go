@@ -126,7 +126,8 @@ func (m *Migrator) Up(db *sqlx.DB, format string, input string, count int) error
 	return m.NewUpOpt(db, format, input, count).Run()
 }
 
-// Down rolls back migrations on db using this Migrator.
+// Down rolls back KindSchema migrations on db for full database cleanup in development environments only.
+// Upgrades are forward-only (use Up only); do NOT use Down in production.
 func (m *Migrator) Down(db *sqlx.DB, format string, input string, count int) error {
 	return m.NewDownOpt(db, format, input, count).Run()
 }

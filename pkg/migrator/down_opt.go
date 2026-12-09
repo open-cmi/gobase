@@ -6,7 +6,8 @@ import (
 	"github.com/jmoiron/sqlx"
 )
 
-// DownOpt down operation
+// DownOpt rolls back KindSchema migrations for full database cleanup in development environments only.
+// Upgrades are forward-only (use Up only); do NOT use Down in production.
 type DownOpt struct {
 	DB       *sqlx.DB
 	Format   string
@@ -25,7 +26,7 @@ func NewDownOpt(db *sqlx.DB, format string, input string, count int, m *Migrator
 	}
 }
 
-// Run down operation
+// Run executes the down operation (dev-only full DB cleanup; do NOT use in production).
 func (o *DownOpt) Run() error {
 	release, err := acquireMigrateLock(o.Migrator, o.DB)
 	if err != nil {

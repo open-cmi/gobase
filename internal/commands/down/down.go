@@ -17,7 +17,7 @@ type DownCommand struct {
 var configfile string
 
 func (c *DownCommand) Synopsis() string {
-	return "down database migration"
+	return "roll back schema migrations to clear database (dev only; do NOT use in production)"
 }
 
 func (c *DownCommand) Run() error {
@@ -29,8 +29,17 @@ func (c *DownCommand) Run() error {
 	downCmd.StringVar(&configfile, "config", configfile, "config file")
 	downCmd.StringVar(&format, "format", format, "format, go or sql")
 	downCmd.StringVar(&input, "input", input, "if use sql, should specify sql directory")
-	downCmd.IntVar(&count, "count", count, "migrate count")
+	downCmd.IntVar(&count, "count", count, "number of schema migrations to roll back (0 = all; dev only)")
 	downCmd.StringVar(&migratorName, "migrator", migrate.DefaultMigratorName, "migrator name to roll back")
+	downCmd.Usage = func() {
+		fmt.Fprintln(os.Stderr, "Usage: down [options]")
+		fmt.Fprintln(os.Stderr, "")
+		fmt.Fprintln(os.Stderr, "WARNING: 'down' is for clearing the full database in development environments only.")
+		fmt.Fprintln(os.Stderr, "         Upgrades are forward-only (use 'up' only; do not use 'down' during upgrades).")
+		fmt.Fprintln(os.Stderr, "         DO NOT use 'down' in production.")
+		fmt.Fprintln(os.Stderr, "")
+		downCmd.PrintDefaults()
+	}
 
 	err := downCmd.Parse(os.Args[2:])
 	if err != nil {
@@ -69,6 +78,7 @@ func (c *DownCommand) Run() error {
 		return fmt.Errorf("migrator %q returned nil DB", migratorName)
 	}
 
+	fmt.Fprintln(os.Stderr, "WARNING: 'down' is for clearing the full database in development environments only. Upgrades are forward-only (use 'up' only). DO NOT use 'down' in production.")
 	return rm.Migrator.NewDownOpt(db, format, input, count).Run()
 }
 
