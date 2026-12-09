@@ -144,6 +144,10 @@ func (o *UpOpt) Run() error {
 		}
 	}
 
+	if ran == 0 {
+		fmt.Printf("no migration to up\n")
+	}
+
 	return nil
 }
 
