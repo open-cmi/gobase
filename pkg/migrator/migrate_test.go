@@ -402,3 +402,161 @@ func TestMultipleMigratorsIsolated(t *testing.T) {
 		t.Fatalf("expected db2_orders unaffected by m1 Down")
 	}
 }
+
+type dropTableScript struct {
+	table string
+}
+
+func (s dropTableScript) Up(db *sqlx.DB) error {
+	_, err := db.Exec("DROP TABLE IF EXISTS " + s.table)
+	return err
+}
+
+func (s dropTableScript) Down(db *sqlx.DB) error {
+	return nil
+}
+
+func TestUpgradePruneSeqsRemovesSchemaRecords(t *testing.T) {
+	db := newTestDB(t)
+	m1 := New()
+	m1.RegisterSchema(&SeqInfo{Seq: "20260101", Description: "t1", Ext: "go", Instance: testScript{table: "t1"}})
+	m1.RegisterSchema(&SeqInfo{Seq: "20260102", Description: "t2", Ext: "go", Instance: testScript{table: "t2"}})
+
+	if err := m1.Up(db, "go", "", 0); err != nil {
+		t.Fatalf("initial Up failed: %v", err)
+	}
+	if !tableExists(t, db, "t1") || !tableExists(t, db, "t2") {
+		t.Fatalf("expected both t1 and t2 to exist")
+	}
+
+	// Remove 20260101 schema registration and add upgrade with PruneSeqs.
+	m2 := New()
+	m2.RegisterSchema(&SeqInfo{Seq: "20260102", Description: "t2", Ext: "go", Instance: testScript{table: "t2"}})
+	m2.RegisterUpgrade(&SeqInfo{
+		Seq:         "20260110",
+		Description: "drop_t1",
+		Ext:         "go",
+		Instance:    dropTableScript{table: "t1"},
+		PruneSeqs:   []string{"20260101", "nonexistent", ""},
+	})
+
+	if err := m2.Up(db, "go", "", 0); err != nil {
+		t.Fatalf("upgrade Up failed: %v", err)
+	}
+	if tableExists(t, db, "t1") {
+		t.Fatalf("expected t1 to be dropped")
+	}
+	if !tableExists(t, db, "t2") {
+		t.Fatalf("expected t2 to remain")
+	}
+
+	schemas := m2.NewCurrentOpt(db).GetMigrationList()
+	if len(schemas) != 1 || schemas[0].Seq != "20260102" {
+		t.Fatalf("expected only 20260102 in schema migrations, got %+v", schemas)
+	}
+
+	var upgradeSeq string
+	if err := db.Get(&upgradeSeq, "SELECT seq FROM migrations WHERE kind = 'upgrade'"); err != nil {
+		t.Fatalf("expected upgrade watermark row: %v", err)
+	}
+	if upgradeSeq != "20260110" {
+		t.Fatalf("expected upgrade watermark 20260110, got %s", upgradeSeq)
+	}
+
+	// Down should succeed cleanly without failing on removed 20260101.
+	if err := m2.Down(db, "go", "", 0); err != nil {
+		t.Fatalf("Down failed: %v", err)
+	}
+	if tableExists(t, db, "t2") {
+		t.Fatalf("expected t2 to be dropped on Down")
+	}
+	var totalRows int
+	if err := db.Get(&totalRows, "SELECT count(*) FROM migrations"); err != nil {
+		t.Fatal(err)
+	}
+	if totalRows != 0 {
+		t.Fatalf("expected migrations table to be empty after Down, got %d rows", totalRows)
+	}
+}
+
+func TestUpgradePruneSeqsOnlySchemaKeepsNonFreshState(t *testing.T) {
+	db := newTestDB(t)
+	m1 := New()
+	m1.RegisterSchema(&SeqInfo{Seq: "20260101", Description: "t1", Ext: "go", Instance: testScript{table: "t1"}})
+	if err := m1.Up(db, "go", "", 0); err != nil {
+		t.Fatalf("initial Up failed: %v", err)
+	}
+
+	m2 := New()
+	ranUpgrade := 0
+	m2.RegisterUpgrade(&SeqInfo{
+		Seq:         "20260110",
+		Description: "drop_t1",
+		Ext:         "go",
+		Instance:    testScript{table: "u_marker", ran: &ranUpgrade},
+		PruneSeqs:   []string{"20260101"},
+	})
+	if err := m2.Up(db, "go", "", 0); err != nil {
+		t.Fatalf("upgrade Up failed: %v", err)
+	}
+	if ranUpgrade != 1 {
+		t.Fatalf("expected upgrade to run once, got %d", ranUpgrade)
+	}
+
+	var schemaCount int
+	if err := db.Get(&schemaCount, "SELECT count(*) FROM migrations WHERE kind = 'schema'"); err != nil {
+		t.Fatal(err)
+	}
+	if schemaCount != 0 {
+		t.Fatalf("expected 0 schema rows after pruning, got %d", schemaCount)
+	}
+
+	// Subsequent Up must not treat DB as fresh install or re-run 20260110, and must skip older schema 20260105.
+	ranOlderSchema := 0
+	m2.RegisterSchema(&SeqInfo{Seq: "20260105", Description: "older_schema", Ext: "go", Instance: testScript{table: "t_old", ran: &ranOlderSchema}})
+	if err := m2.Up(db, "go", "", 0); err != nil {
+		t.Fatalf("subsequent Up failed: %v", err)
+	}
+	if ranUpgrade != 1 || ranOlderSchema != 0 {
+		t.Fatalf("expected ranUpgrade=1 ranOlderSchema=0, got %d %d", ranUpgrade, ranOlderSchema)
+	}
+}
+
+func TestUpgradePruneSeqsProtectsUpgradeWatermark(t *testing.T) {
+	db := newTestDB(t)
+	m := New()
+	m.RegisterSchema(&SeqInfo{Seq: "20260101", Description: "t1", Ext: "go", Instance: testScript{table: "t1"}})
+	if err := m.Up(db, "go", "", 0); err != nil {
+		t.Fatal(err)
+	}
+
+	m.RegisterUpgrade(&SeqInfo{
+		Seq:         "20260105",
+		Description: "u1",
+		Ext:         "go",
+		Instance:    testScript{table: "u1"},
+	})
+	if err := m.Up(db, "go", "", 0); err != nil {
+		t.Fatal(err)
+	}
+
+	// Even if PruneSeqs lists the previous upgrade seq or its own seq, kind='upgrade' row must not be deleted.
+	m.RegisterUpgrade(&SeqInfo{
+		Seq:         "20260110",
+		Description: "u2",
+		Ext:         "go",
+		Instance:    testScript{table: "u2"},
+		PruneSeqs:   []string{"20260105", "20260110"},
+	})
+	if err := m.Up(db, "go", "", 0); err != nil {
+		t.Fatal(err)
+	}
+
+	var upgradeSeq string
+	if err := db.Get(&upgradeSeq, "SELECT seq FROM migrations WHERE kind = 'upgrade'"); err != nil {
+		t.Fatalf("expected upgrade watermark row to remain: %v", err)
+	}
+	if upgradeSeq != "20260110" {
+		t.Fatalf("expected upgrade watermark 20260110, got %s", upgradeSeq)
+	}
+}

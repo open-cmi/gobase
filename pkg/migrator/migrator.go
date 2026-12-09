@@ -45,7 +45,11 @@ func (m *Migrator) Register(seq *SeqInfo) {
 			panic(fmt.Sprintf("migrate: duplicate migration seq %s (%s and %s)", seq.Seq, existing.Description, seq.Description))
 		}
 	}
-	m.migrations = append(m.migrations, *seq)
+	cp := *seq
+	if len(seq.PruneSeqs) > 0 {
+		cp.PruneSeqs = append([]string(nil), seq.PruneSeqs...)
+	}
+	m.migrations = append(m.migrations, cp)
 	sort.SliceStable(m.migrations, func(i, j int) bool {
 		return strings.Compare(m.migrations[i].Seq, m.migrations[j].Seq) == -1
 	})
@@ -76,6 +80,11 @@ func (m *Migrator) List() []SeqInfo {
 
 	out := make([]SeqInfo, len(m.migrations))
 	copy(out, m.migrations)
+	for i := range out {
+		if len(out[i].PruneSeqs) > 0 {
+			out[i].PruneSeqs = append([]string(nil), out[i].PruneSeqs...)
+		}
+	}
 	return out
 }
 

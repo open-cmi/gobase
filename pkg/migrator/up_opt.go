@@ -88,9 +88,15 @@ func (o *UpOpt) Run() error {
 
 		recordFn := func(exec sqlx.Execer) error {
 			if kind == KindUpgrade {
-				return upsertUpgradeWatermark(exec, db, &fl)
+				if err := upsertUpgradeWatermark(exec, db, &fl); err != nil {
+					return err
+				}
+			} else {
+				if err := insertSchemaRecord(exec, db, &fl); err != nil {
+					return err
+				}
 			}
-			return insertSchemaRecord(exec, db, &fl)
+			return pruneSchemaRecords(exec, db, fl.Seq, fl.PruneSeqs)
 		}
 
 		switch fl.Ext {
@@ -98,7 +104,19 @@ func (o *UpOpt) Run() error {
 			err = execSQLMigrateWithTx(db, o.Input, &fl, "up", recordFn)
 		case "go":
 			if err = ExecGoMigrate(db, &fl, "up"); err == nil {
-				err = recordFn(db)
+				if len(fl.PruneSeqs) > 0 {
+					var tx *sqlx.Tx
+					tx, err = db.Beginx()
+					if err == nil {
+						if err = recordFn(tx); err != nil {
+							_ = tx.Rollback()
+						} else {
+							err = tx.Commit()
+						}
+					}
+				} else {
+					err = recordFn(db)
+				}
 			}
 		default:
 			err = fmt.Errorf("unsupported migration ext: %s", fl.Ext)
@@ -151,4 +169,21 @@ func upsertUpgradeWatermark(exec sqlx.Execer, db *sqlx.DB, fl *SeqInfo) error {
 	insertSQL := db.Rebind("INSERT INTO migrations(seq, description, ext, kind) VALUES(?, ?, ?, ?)")
 	_, err = exec.Exec(insertSQL, fl.Seq, fl.Description, fl.Ext, KindUpgrade)
 	return err
+}
+
+func pruneSchemaRecords(exec sqlx.Execer, db *sqlx.DB, currentSeq string, seqs []string) error {
+	if len(seqs) == 0 {
+		return nil
+	}
+	deleteSQL := db.Rebind("DELETE FROM migrations WHERE seq = ? AND kind = ?")
+	for _, seq := range seqs {
+		seq = strings.TrimSpace(seq)
+		if seq == "" || seq == currentSeq {
+			continue
+		}
+		if _, err := exec.Exec(deleteSQL, seq, KindSchema); err != nil {
+			return err
+		}
+	}
+	return nil
 }

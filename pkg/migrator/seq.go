@@ -22,7 +22,8 @@ type SeqInfo struct {
 	Ext         string
 	Kind        string // KindSchema (default) or KindUpgrade
 	Instance    Script
-	Ignore      bool // Ignore this migration, do not run it
+	Ignore      bool     // Ignore this migration, do not run it
+	PruneSeqs   []string // Schema migration seqs to remove from migrations table after this migration runs
 }
 
 func (s SeqInfo) normalizedKind() string {
