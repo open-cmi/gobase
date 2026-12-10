@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -200,9 +202,19 @@ func TestPingTimeoutReconnectsAndCallsOnConnected(t *testing.T) {
 			connsMu.Lock()
 			conns = append(conns, c)
 			connsMu.Unlock()
-			// Drain incoming bytes without replying to FlagPing so the first
-			// connection simulates a hung/half-open peer.
+			// Reply to the initial handshake FlagPing with FlagPong, then drain
+			// subsequent bytes without replying to simulate a hung/half-open peer.
 			go func(conn net.Conn) {
+				hdr := make([]byte, HeaderSize)
+				if _, err := io.ReadFull(conn, hdr); err != nil {
+					return
+				}
+				if hdr[2] == FlagPing {
+					pong := make([]byte, HeaderSize)
+					copy(pong, hdr)
+					pong[2] = FlagPong
+					_, _ = conn.Write(pong)
+				}
 				buf := make([]byte, 256)
 				for {
 					if _, err := conn.Read(buf); err != nil {
@@ -280,5 +292,146 @@ func TestV2CallMethod(t *testing.T) {
 
 	if err := a.CallMethod(ctx, "unknown.method", nil, nil); err == nil || err.Error() != "method not found" {
 		t.Fatalf("expected 'method not found', got %v", err)
+	}
+}
+
+func TestImmediateEOFOnConnectDoesNotCallOnConnected(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	var allowConnect atomic.Bool
+	var srvClientsMu sync.Mutex
+	var srvClients []*Client
+	defer func() {
+		srvClientsMu.Lock()
+		for _, c := range srvClients {
+			_ = c.Close()
+		}
+		srvClientsMu.Unlock()
+	}()
+
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			if !allowConnect.Load() {
+				_ = c.Close()
+				continue
+			}
+			sc := NewConnClient(c, Config{Name: "srv"})
+			srvClientsMu.Lock()
+			srvClients = append(srvClients, sc)
+			srvClientsMu.Unlock()
+		}
+	}()
+
+	var onConnectedCount atomic.Int32
+	var onDisconnectedCount atomic.Int32
+	cli := NewClient(Config{
+		Address:     ln.Addr().String(),
+		DialTimeout: 200 * time.Millisecond,
+		OnConnected: func() {
+			onConnectedCount.Add(1)
+		},
+		OnDisconnected: func(error) {
+			onDisconnectedCount.Add(1)
+		},
+	})
+	cli.Start()
+	defer cli.Close()
+
+	time.Sleep(2200 * time.Millisecond)
+
+	if got := onConnectedCount.Load(); got != 0 {
+		t.Fatalf("expected OnConnected count 0 while peer closes immediately, got %d", got)
+	}
+	if got := onDisconnectedCount.Load(); got != 0 {
+		t.Fatalf("expected OnDisconnected count 0 while peer closes immediately, got %d", got)
+	}
+	if cli.IsConnected() {
+		t.Fatal("expected IsConnected() to be false while peer closes immediately")
+	}
+
+	allowConnect.Store(true)
+	deadline := time.Now().Add(3 * time.Second)
+	for !cli.IsConnected() && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !cli.IsConnected() {
+		t.Fatal("expected client to connect once peer becomes healthy")
+	}
+	time.Sleep(50 * time.Millisecond)
+	if got := onConnectedCount.Load(); got != 1 {
+		t.Fatalf("expected OnConnected count 1 after peer becomes healthy, got %d", got)
+	}
+}
+
+func TestUnresponsivePeerOnConnectDoesNotCallOnConnected(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	var connsMu sync.Mutex
+	var conns []net.Conn
+	defer func() {
+		connsMu.Lock()
+		for _, c := range conns {
+			_ = c.Close()
+		}
+		connsMu.Unlock()
+	}()
+
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			connsMu.Lock()
+			conns = append(conns, c)
+			connsMu.Unlock()
+			go func(conn net.Conn) {
+				buf := make([]byte, 256)
+				for {
+					if _, err := conn.Read(buf); err != nil {
+						return
+					}
+				}
+			}(c)
+		}
+	}()
+
+	var onConnectedCount atomic.Int32
+	var onDisconnectedCount atomic.Int32
+	cli := NewClient(Config{
+		Address:     ln.Addr().String(),
+		DialTimeout: 200 * time.Millisecond,
+		OnConnected: func() {
+			onConnectedCount.Add(1)
+		},
+		OnDisconnected: func(error) {
+			onDisconnectedCount.Add(1)
+		},
+	})
+	cli.Start()
+	defer cli.Close()
+
+	time.Sleep(1500 * time.Millisecond)
+
+	if got := onConnectedCount.Load(); got != 0 {
+		t.Fatalf("expected OnConnected count 0 for unresponsive peer, got %d", got)
+	}
+	if got := onDisconnectedCount.Load(); got != 0 {
+		t.Fatalf("expected OnDisconnected count 0 for unresponsive peer, got %d", got)
+	}
+	if cli.IsConnected() {
+		t.Fatal("expected IsConnected() to be false for unresponsive peer")
 	}
 }

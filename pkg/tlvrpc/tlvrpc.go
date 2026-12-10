@@ -305,6 +305,10 @@ func (c *Client) writeFrameVer(msgType uint16, flags uint8, ver uint8, seq uint3
 		return ErrNotConnected
 	}
 
+	return c.writeFrameToConn(conn, msgType, flags, ver, seq, payload)
+}
+
+func (c *Client) writeFrameToConn(conn net.Conn, msgType uint16, flags uint8, ver uint8, seq uint32, payload []byte) error {
 	frame := make([]byte, HeaderSize+len(payload))
 	binary.BigEndian.PutUint16(frame[0:2], msgType)
 	frame[2] = flags
@@ -317,12 +321,14 @@ func (c *Client) writeFrameVer(msgType uint16, flags uint8, ver uint8, seq uint3
 	err := writeFull(conn, frame)
 	c.writeMu.Unlock()
 	if err != nil {
-		c.closeConn(err)
+		c.closeConnFor(conn, err)
 		return err
 	}
 
 	c.connMu.Lock()
-	c.lastActive = time.Now()
+	if c.conn == conn {
+		c.lastActive = time.Now()
+	}
 	c.connMu.Unlock()
 	return nil
 }
@@ -342,7 +348,7 @@ func (c *Client) readLoop(conn net.Conn) {
 	hdrBuf := make([]byte, HeaderSize)
 	for {
 		if _, err := io.ReadFull(conn, hdrBuf); err != nil {
-			c.closeConn(err)
+			c.closeConnFor(conn, err)
 			return
 		}
 
@@ -355,7 +361,7 @@ func (c *Client) readLoop(conn net.Conn) {
 		}
 
 		if hdr.Len > c.cfg.MaxPayload {
-			c.closeConn(fmt.Errorf("%w: %d", ErrPayloadLarge, hdr.Len))
+			c.closeConnFor(conn, fmt.Errorf("%w: %d", ErrPayloadLarge, hdr.Len))
 			return
 		}
 
@@ -363,7 +369,7 @@ func (c *Client) readLoop(conn net.Conn) {
 		if hdr.Len > 0 {
 			payload = make([]byte, hdr.Len)
 			if _, err := io.ReadFull(conn, payload); err != nil {
-				c.closeConn(err)
+				c.closeConnFor(conn, err)
 				return
 			}
 		}
@@ -469,7 +475,15 @@ func (c *Client) dispatchV2(hdr Header, payload []byte) {
 }
 
 func (c *Client) closeConn(reason error) {
+	c.closeConnFor(nil, reason)
+}
+
+func (c *Client) closeConnFor(target net.Conn, reason error) {
 	c.connMu.Lock()
+	if target != nil && c.conn != target {
+		c.connMu.Unlock()
+		return
+	}
 	wasConnected := c.connected
 	conn := c.conn
 	c.conn = nil
@@ -485,13 +499,53 @@ func (c *Client) closeConn(reason error) {
 	}
 }
 
+func (c *Client) handshakePing(ctx context.Context, conn net.Conn) error {
+	seq := atomic.AddUint32(&c.seq, 1)
+	ch := make(chan response, 1)
+
+	c.pendingMu.Lock()
+	c.pending[seq] = ch
+	c.pendingMu.Unlock()
+
+	if err := c.writeFrameToConn(conn, 0, FlagPing, ProtocolVersion, seq, nil); err != nil {
+		c.removePending(seq)
+		return err
+	}
+
+	select {
+	case resp, ok := <-ch:
+		if !ok {
+			return ErrClosed
+		}
+		return resp.err
+	case <-ctx.Done():
+		c.removePending(seq)
+		return ctx.Err()
+	case <-c.stopCh:
+		c.removePending(seq)
+		return ErrClosed
+	}
+}
+
 func (c *Client) tryConnect() {
 	if c.cfg.Address == "" {
 		return
 	}
+	select {
+	case <-c.stopCh:
+		return
+	default:
+	}
+
 	conn, err := net.DialTimeout(c.cfg.Network, c.cfg.Address, c.cfg.DialTimeout)
 	if err != nil {
 		return
+	}
+	select {
+	case <-c.stopCh:
+		_ = conn.Close()
+		return
+	default:
 	}
 	if tcpConn, ok := conn.(*net.TCPConn); ok {
 		_ = tcpConn.SetKeepAlive(true)
@@ -500,11 +554,45 @@ func (c *Client) tryConnect() {
 
 	c.connMu.Lock()
 	c.conn = conn
+	c.lastActive = time.Now()
+	if c.cfg.PingInterval < 0 {
+		c.connected = true
+		c.connMu.Unlock()
+		go c.readLoop(conn)
+		if c.cfg.OnConnected != nil {
+			go c.cfg.OnConnected()
+		}
+		return
+	}
+	c.connected = false
+	c.connMu.Unlock()
+
+	go c.readLoop(conn)
+
+	ctx, cancel := context.WithTimeout(context.Background(), c.cfg.DialTimeout)
+	err = c.handshakePing(ctx, conn)
+	cancel()
+	if err != nil {
+		c.closeConnFor(conn, err)
+		return
+	}
+
+	c.connMu.Lock()
+	select {
+	case <-c.stopCh:
+		c.connMu.Unlock()
+		c.closeConnFor(conn, ErrClosed)
+		return
+	default:
+	}
+	if c.conn != conn {
+		c.connMu.Unlock()
+		return
+	}
 	c.connected = true
 	c.lastActive = time.Now()
 	c.connMu.Unlock()
 
-	go c.readLoop(conn)
 	if c.cfg.OnConnected != nil {
 		go c.cfg.OnConnected()
 	}
@@ -521,7 +609,8 @@ func (c *Client) maintainConnection() {
 			return
 		case <-ticker.C:
 			c.connMu.RLock()
-			connected := c.connected && c.conn != nil
+			conn := c.conn
+			connected := c.connected && conn != nil
 			idle := time.Since(c.lastActive)
 			c.connMu.RUnlock()
 
@@ -532,7 +621,7 @@ func (c *Client) maintainConnection() {
 				err := c.ping(ctx)
 				cancel()
 				if err != nil {
-					c.closeConn(err)
+					c.closeConnFor(conn, err)
 				}
 			}
 		}
