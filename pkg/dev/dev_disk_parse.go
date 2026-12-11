@@ -119,3 +119,46 @@ func findUUIDInByUUIDDir(byUUIDDir string, realDev string) string {
 	}
 	return ""
 }
+
+func normalizeProductUUID(raw string) string {
+	id := strings.ToLower(strings.TrimSpace(strings.Trim(raw, "\x00")))
+	switch id {
+	case "",
+		"none",
+		"n/a",
+		"not specified",
+		"to be filled by o.e.m.",
+		"00000000-0000-0000-0000-000000000000",
+		"ffffffff-ffff-ffff-ffff-ffffffffffff",
+		"03000200-0400-0500-0006-000700080009":
+		return ""
+	}
+	return id
+}
+
+func normalizeMountSource(mountSource string) string {
+	s := strings.TrimSpace(mountSource)
+	switch {
+	case strings.HasPrefix(s, "LABEL="):
+		label := strings.Trim(strings.TrimPrefix(s, "LABEL="), `"'`)
+		if label != "" {
+			return "/dev/disk/by-label/" + label
+		}
+	case strings.HasPrefix(s, "UUID="):
+		uuid := strings.Trim(strings.TrimPrefix(s, "UUID="), `"'`)
+		if uuid != "" {
+			return "/dev/disk/by-uuid/" + uuid
+		}
+	}
+	return s
+}
+
+func isLikelyDiskUUID(s string) bool {
+	if s == "" {
+		return false
+	}
+	if strings.HasPrefix(s, "LABEL=") || strings.HasPrefix(s, "UUID=") || strings.ContainsAny(s, "/ \t\r\n") {
+		return false
+	}
+	return true
+}

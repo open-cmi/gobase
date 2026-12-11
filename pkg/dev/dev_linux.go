@@ -53,25 +53,41 @@ func GetDeviceIDFromDiskLegacy() string {
 		return ""
 	}
 
-	var args2 []string = []string{"-o", "value", device}
+	var args2 []string = []string{"-s", "UUID", "-o", "value", device}
 	cmdBlkid := exec.Command("blkid", args2...)
 	output, err = cmdBlkid.Output()
 	if err != nil {
 		return ""
 	}
-	arr = strings.Split(string(output), "\n")
-	if len(arr) < 3 {
+	uuid := strings.TrimSpace(string(output))
+	if !isLikelyDiskUUID(uuid) {
 		return ""
 	}
-	uuid := arr[0]
 	return uuid
+}
+
+// GetProductUUID returns the DMI/SMBIOS product UUID (or device-tree serial on ARM),
+// filtering out empty and known placeholder values.
+func GetProductUUID() string {
+	for _, p := range []string{
+		"/sys/class/dmi/id/product_uuid",
+		"/proc/device-tree/serial-number",
+	} {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		if id := normalizeProductUUID(string(data)); id != "" {
+			return id
+		}
+	}
+	return ""
 }
 
 func GetDeviceIDFromFile() string {
 	var deviceIDFiles []string = []string{
 		"/etc/machine-id",
 		"/var/lib/dbus/machine-id",
-		"/sys/class/dmi/id/product_uuid",
 		"/sys/block/mmcblk0/device/serial",
 	}
 	for _, filep := range deviceIDFiles {
@@ -83,19 +99,24 @@ func GetDeviceIDFromFile() string {
 		data, _ := io.ReadAll(file)
 		deviceid := strings.Trim(string(data), " \r\n\t ")
 		file.Close()
-		return deviceid
+		if deviceid != "" {
+			return deviceid
+		}
 	}
 	return ""
 }
 
-// GetDeviceID func
-// Deprecated: Use GetDevID instead. if prefer disk id, please use GetDeviceIDFromDisk
+// GetDeviceID returns the machine identifier in priority order:
+// 1. /sys/class/dmi/id/product_uuid (with placeholder filtering)
+// 2. root partition disk UUID (with LABEL filtering)
+// 3. /etc/machine-id (and fallback device files)
 func GetDeviceID() string {
-	id := GetDeviceIDFromDisk()
-	if id != "" {
+	if id := GetProductUUID(); id != "" {
 		return id
 	}
-
+	if id := GetDeviceIDFromDisk(); id != "" {
+		return id
+	}
 	return GetDeviceIDFromFile()
 }
 
@@ -151,10 +172,10 @@ func GetDeviceIDFromDisk() string {
 		return ""
 	}
 
-	mountSource := parseMountInfoForDev(string(data), devID, resolvedExec)
+	mountSource := normalizeMountSource(parseMountInfoForDev(string(data), devID, resolvedExec))
 	if strings.HasPrefix(mountSource, "/dev/disk/by-uuid/") {
 		if _, err := os.Stat(mountSource); err == nil {
-			if name := filepath.Base(mountSource); name != "" && name != "." && name != "/" {
+			if name := filepath.Base(mountSource); isLikelyDiskUUID(name) {
 				return name
 			}
 		}
@@ -165,7 +186,10 @@ func GetDeviceIDFromDisk() string {
 		return ""
 	}
 
-	return findUUIDByBlockDevice(realDev, blockRdev)
+	if uuid := findUUIDByBlockDevice(realDev, blockRdev); isLikelyDiskUUID(uuid) {
+		return uuid
+	}
+	return ""
 }
 
 func resolveBlockDevice(mountSource string, major, minor uint32) (string, uint64) {

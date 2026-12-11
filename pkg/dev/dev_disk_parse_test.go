@@ -124,3 +124,37 @@ func TestFindUUIDInByUUIDDir(t *testing.T) {
 		t.Fatalf("non-matching dev = %q, want empty", got)
 	}
 }
+
+func TestNormalizeProductUUID(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"4C4C4544-004B-5810-8036-B2C04F4A3532\n", "4c4c4544-004b-5810-8036-b2c04f4a3532"},
+		{"00000000-0000-0000-0000-000000000000\n", ""},
+		{"FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF", ""},
+		{"03000200-0400-0500-0006-000700080009", ""},
+		{"To Be Filled By O.E.M.\x00", ""},
+		{"", ""},
+	}
+	for _, tc := range cases {
+		if got := normalizeProductUUID(tc.in); got != tc.want {
+			t.Fatalf("normalizeProductUUID(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestNormalizeMountSourceAndDiskUUID(t *testing.T) {
+	if got := normalizeMountSource("LABEL=cloudimg-rootfs"); got != "/dev/disk/by-label/cloudimg-rootfs" {
+		t.Fatalf("normalizeMountSource LABEL = %q", got)
+	}
+	if got := normalizeMountSource(`UUID="1234-5678"`); got != "/dev/disk/by-uuid/1234-5678" {
+		t.Fatalf("normalizeMountSource UUID = %q", got)
+	}
+	if !isLikelyDiskUUID("1234-5678-abcd") {
+		t.Fatal("expected valid disk UUID")
+	}
+	if isLikelyDiskUUID("LABEL=rootfs") || isLikelyDiskUUID("/dev/sda1") || isLikelyDiskUUID("") {
+		t.Fatal("expected invalid disk UUID to be rejected")
+	}
+}
