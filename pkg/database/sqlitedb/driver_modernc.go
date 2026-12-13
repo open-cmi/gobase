@@ -1,4 +1,4 @@
-//go:build !cgo_sqlite
+//go:build !cgo_sqlite3
 
 package sqlitedb
 

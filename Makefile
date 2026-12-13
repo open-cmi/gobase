@@ -11,9 +11,8 @@ dep:
 
 .PHONY:build
 build:dep
-	CGO_ENABLED=0 go build $(BUILD_TAGS) -trimpath -ldflags "$(LDFLAGS) -s -w" -o $(TARGET) ./main
-	# 如需切回 CGo 版 sqlite3，可注释上一行并启用下面这行：
-	# CGO_ENABLED=1 go build -tags cgo_sqlite -ldflags "$(LDFLAGS) -s -w" -o $(TARGET) ./main
+	CGO_ENABLED=1 go build $(BUILD_TAGS) -trimpath -ldflags "$(LDFLAGS) -s -w" -o $(TARGET) ./main
+	# 如需纯go版sqlite3, 需要把cgo_sqlite3删掉,并关闭CGO_ENABLED
 
 BUILDDIR?=/usr/local
 .PHONY:install

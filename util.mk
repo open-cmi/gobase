@@ -9,7 +9,7 @@ CLI_PKG      := github.com/open-cmi/gobase/essential/cli
 LDFLAGS      += -X $(CLI_PKG).Version=$(VERSION) -X $(CLI_PKG).ReleaseDate=$(RELEASE_DATE) -X $(CLI_PKG).BuildTime=$(BUILD_TIME)
 
 # build tag variable
-TAG_LIST := nomsgpack
+TAG_LIST := nomsgpack cgo_sqlite3
 ifeq ($(DEV),1)
     TAG_LIST += dev
 endif
