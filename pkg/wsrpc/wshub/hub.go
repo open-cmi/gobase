@@ -9,7 +9,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
-	"github.com/open-cmi/gobase/essential/logger"
 	"github.com/open-cmi/gobase/pkg/wsrpc"
 )
 
@@ -56,17 +55,44 @@ type Hub struct {
 	eventMu       sync.RWMutex
 	eventHandlers map[string][]EventHandler
 	upgrader      websocket.Upgrader
+	logger        wsrpc.Logger
+}
+
+// HubOption configures a Hub instance.
+type HubOption func(*Hub)
+
+// WithLogger sets a custom logger for the Hub.
+func WithLogger(l wsrpc.Logger) HubOption {
+	return func(h *Hub) {
+		if l != nil {
+			h.logger = l
+		}
+	}
 }
 
 // NewHub creates a new Hub instance.
-func NewHub() *Hub {
-	return &Hub{
+func NewHub(opts ...HubOption) *Hub {
+	h := &Hub{
 		clients:       make(map[string]*NodeConn),
 		eventHandlers: make(map[string][]EventHandler),
 		upgrader: websocket.Upgrader{
 			CheckOrigin: func(r *http.Request) bool { return true },
 		},
+		logger: wsrpc.NopLogger{},
 	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(h)
+		}
+	}
+	return h
+}
+
+func (h *Hub) log() wsrpc.Logger {
+	if h != nil && h.logger != nil {
+		return h.logger
+	}
+	return wsrpc.NopLogger{}
 }
 
 // HandleWS is a standard http.HandlerFunc that upgrades an HTTP request to a wsnode WebSocket session.
@@ -89,7 +115,7 @@ func (h *Hub) HandleWS(w http.ResponseWriter, r *http.Request) {
 
 	conn, err := h.upgrader.Upgrade(w, r, nil)
 	if err != nil {
-		logger.Errorf("[wsrpc/wshub] upgrade failed for node=%s: %v", nodeID, err)
+		h.log().Errorf("[wsrpc/wshub] upgrade failed for node=%s: %v", nodeID, err)
 		return
 	}
 
@@ -161,7 +187,7 @@ func (h *Hub) register(nc *NodeConn) {
 	}
 	h.clients[nc.NodeID] = nc
 	h.mu.Unlock()
-	logger.Infof("[wsrpc/wshub] node connected: id=%s remote=%s", nc.NodeID, nc.RemoteAddr)
+	h.log().Infof("[wsrpc/wshub] node connected: id=%s remote=%s", nc.NodeID, nc.RemoteAddr)
 }
 
 func (h *Hub) unregister(nc *NodeConn) {
@@ -171,7 +197,7 @@ func (h *Hub) unregister(nc *NodeConn) {
 	}
 	h.mu.Unlock()
 	nc.Close()
-	logger.Infof("[wsrpc/wshub] node disconnected: id=%s", nc.NodeID)
+	h.log().Infof("[wsrpc/wshub] node disconnected: id=%s", nc.NodeID)
 }
 
 // Get returns the active NodeConn for the given nodeID.
@@ -292,7 +318,7 @@ func (n *NodeConn) readPump(h *Hub) {
 
 		switch pkt.Type {
 		case "online":
-			logger.Infof("[wsrpc/wshub] node online notice received: id=%s", n.NodeID)
+			h.log().Infof("[wsrpc/wshub] node online notice received: id=%s", n.NodeID)
 			go h.notifyOnline(n.NodeID, pkt.Payload)
 		case "event":
 			go h.notifyEvent(n.NodeID, pkt.Action, pkt.Payload)

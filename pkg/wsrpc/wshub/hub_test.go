@@ -3,9 +3,11 @@ package wshub
 import (
 	"context"
 	"crypto/tls"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -86,7 +88,7 @@ func TestHubAndNodeEndToEndWS(t *testing.T) {
 func TestSelfSignedWSS(t *testing.T) {
 	hub := NewHub()
 
-	tlsCfg, err := buildTLSConfig("", "")
+	tlsCfg, err := hub.buildTLSConfig("", "")
 	if err != nil {
 		t.Fatalf("buildTLSConfig failed: %v", err)
 	}
@@ -141,5 +143,72 @@ func TestSelfSignedWSS(t *testing.T) {
 	}
 	if res != "encrypted:ok" {
 		t.Fatalf("unexpected result: %q", res)
+	}
+}
+
+type testLogger struct {
+	mu   sync.Mutex
+	logs []string
+}
+
+func (l *testLogger) record(level, format string, args ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.logs = append(l.logs, level+": "+fmt.Sprintf(format, args...))
+}
+
+func (l *testLogger) Infof(format string, args ...any)  { l.record("INFO", format, args...) }
+func (l *testLogger) Warnf(format string, args ...any)  { l.record("WARN", format, args...) }
+func (l *testLogger) Errorf(format string, args ...any) { l.record("ERROR", format, args...) }
+
+func (l *testLogger) count() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.logs)
+}
+
+func TestCustomLoggerInjection(t *testing.T) {
+	hubLogger := &testLogger{}
+	hub := NewHub(WithLogger(hubLogger))
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/ws", hub.HandleWS)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws?node_id=node-log"
+	nodeLogger := &testLogger{}
+	connected := make(chan struct{}, 1)
+	node := wsnode.NewNode(wsnode.Options{
+		NodeID: "node-log",
+		EndpointFunc: func() (string, error) {
+			return wsURL, nil
+		},
+		Logger: nodeLogger,
+		OnConnected: func(n *wsnode.Node) {
+			select {
+			case connected <- struct{}{}:
+			default:
+			}
+		},
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		_ = node.Start(ctx)
+	}()
+
+	select {
+	case <-connected:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for node connection")
+	}
+
+	if hubLogger.count() == 0 {
+		t.Fatal("expected hubLogger to receive logs")
+	}
+	if nodeLogger.count() == 0 {
+		t.Fatal("expected nodeLogger to receive logs")
 	}
 }

@@ -7,6 +7,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -146,4 +148,76 @@ func TestReceiverFileTail(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for tailed file event")
 	}
+}
+
+type mockLogger struct {
+	mu   sync.Mutex
+	logs []string
+}
+
+func (m *mockLogger) add(level, format string, args ...any) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.logs = append(m.logs, level+":"+fmt.Sprintf(format, args...))
+}
+
+func (m *mockLogger) Debugf(format string, args ...any) { m.add("DEBUG", format, args...) }
+func (m *mockLogger) Infof(format string, args ...any)  { m.add("INFO", format, args...) }
+func (m *mockLogger) Warnf(format string, args ...any)  { m.add("WARN", format, args...) }
+func (m *mockLogger) Errorf(format string, args ...any) { m.add("ERROR", format, args...) }
+
+func (m *mockLogger) has(substr string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, entry := range m.logs {
+		if strings.Contains(entry, substr) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestReceiverWithLogger(t *testing.T) {
+	tmpDir, err := os.MkdirTemp("/tmp", "xs-log-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(tmpDir)
+	sockPath := filepath.Join(tmpDir, "s.sock")
+
+	ml := &mockLogger{}
+	r := NewReceiver("tcp", "unix://"+sockPath, WithLogger(ml))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		_ = r.Start(ctx)
+	}()
+
+	var conn net.Conn
+	for i := 0; i < 30; i++ {
+		conn, err = net.Dial("unix", sockPath)
+		if err == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err != nil {
+		t.Fatalf("dial unix stream failed: %v", err)
+	}
+	defer conn.Close()
+
+	// Send invalid JSON to trigger Errorf in dispatch
+	if _, err := conn.Write([]byte("not-json\n")); err != nil {
+		t.Fatalf("write failed: %v", err)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if ml.has("INFO:[xstream] stream listener started") && ml.has("ERROR:[xstream] unmarshal message failed") {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("expected INFO and ERROR logs, got: %v", ml.logs)
 }

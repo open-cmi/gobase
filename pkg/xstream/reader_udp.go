@@ -6,8 +6,6 @@ import (
 	"os"
 	"strings"
 	"time"
-
-	"github.com/open-cmi/gobase/essential/logger"
 )
 
 func init() {
@@ -42,7 +40,10 @@ func openPacketConn(channel string) (net.PacketConn, error) {
 	return net.ListenUDP("udp", udpAddr)
 }
 
-func readUDP(ctx context.Context, channel string, onMessage func([]byte)) error {
+func readUDP(ctx context.Context, channel string, onMessage func([]byte), log Logger) error {
+	if log == nil {
+		log = NopLogger{}
+	}
 	conn, err := openPacketConn(channel)
 	if err != nil {
 		return err
@@ -54,7 +55,7 @@ func readUDP(ctx context.Context, channel string, onMessage func([]byte)) error 
 		_ = conn.Close()
 	}()
 
-	logger.Infof("[xstream] packet listener started on %s", channel)
+	log.Infof("[xstream] packet listener started on %s", channel)
 	buf := make([]byte, 65535)
 	for {
 		n, _, err := conn.ReadFrom(buf)
@@ -62,7 +63,7 @@ func readUDP(ctx context.Context, channel string, onMessage func([]byte)) error 
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			logger.Errorf("[xstream] recv packet failed: %v", err)
+			log.Errorf("[xstream] recv packet failed: %v", err)
 			time.Sleep(time.Second)
 			continue
 		}

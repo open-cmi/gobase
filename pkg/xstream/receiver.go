@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"strings"
 	"sync"
-
-	"github.com/open-cmi/gobase/essential/logger"
 )
 
 var (
@@ -30,15 +28,42 @@ type Receiver struct {
 
 	mu       sync.RWMutex
 	handlers map[string]EventHandler
+	logger   Logger
+}
+
+// Option configures a Receiver instance.
+type Option func(*Receiver)
+
+// WithLogger sets a custom logger for the Receiver.
+func WithLogger(l Logger) Option {
+	return func(r *Receiver) {
+		if l != nil {
+			r.logger = l
+		}
+	}
 }
 
 // NewReceiver creates a new Receiver for the given method and channel.
-func NewReceiver(method, channel string) *Receiver {
-	return &Receiver{
+func NewReceiver(method, channel string, opts ...Option) *Receiver {
+	r := &Receiver{
 		method:   method,
 		channel:  channel,
 		handlers: make(map[string]EventHandler),
+		logger:   NopLogger{},
 	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(r)
+		}
+	}
+	return r
+}
+
+func (r *Receiver) log() Logger {
+	if r != nil && r.logger != nil {
+		return r.logger
+	}
+	return NopLogger{}
 }
 
 // RegisterHandler registers an event callback for a specific event name.
@@ -63,7 +88,7 @@ func (r *Receiver) Start(ctx context.Context) error {
 		return fmt.Errorf("xstream method %q is not supported (if zmq, rebuild with -tags zmq)", method)
 	}
 
-	return fn(ctx, ch, r.dispatch)
+	return fn(ctx, ch, r.dispatch, r.log())
 }
 
 func (r *Receiver) dispatch(raw []byte) {
@@ -72,7 +97,7 @@ func (r *Receiver) dispatch(raw []byte) {
 	}
 	var msg Message
 	if err := json.Unmarshal(raw, &msg); err != nil {
-		logger.Errorf("[xstream] unmarshal message failed (%v): %s", err, string(raw))
+		r.log().Errorf("[xstream] unmarshal message failed (%v): %s", err, string(raw))
 		return
 	}
 

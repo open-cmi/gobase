@@ -27,4 +27,4 @@ type Message struct {
 type EventHandler func(event string, content json.RawMessage)
 
 // ReaderFunc runs a transport reader loop until ctx is cancelled or a fatal error occurs.
-type ReaderFunc func(ctx context.Context, channel string, onMessage func(raw []byte)) error
+type ReaderFunc func(ctx context.Context, channel string, onMessage func(raw []byte), log Logger) error

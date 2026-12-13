@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/open-cmi/gobase/essential/logger"
 	"github.com/open-cmi/gobase/pkg/wsrpc"
 )
 
@@ -33,7 +32,8 @@ type Options struct {
 	HeartbeatInterval time.Duration
 	ReadTimeout       time.Duration
 	WriteTimeout      time.Duration
-	TLSConfig         *tls.Config // Optional; defaults to InsecureSkipVerify=true when nil
+	TLSConfig         *tls.Config  // Optional; defaults to InsecureSkipVerify=true when nil
+	Logger            wsrpc.Logger // Optional; defaults to wsrpc.NopLogger{}
 }
 
 // Node manages a persistent, auto-reconnecting bidirectional WebSocket session to wshub.
@@ -61,10 +61,20 @@ func NewNode(opts Options) *Node {
 	if opts.TLSConfig == nil {
 		opts.TLSConfig = &tls.Config{InsecureSkipVerify: true}
 	}
+	if opts.Logger == nil {
+		opts.Logger = wsrpc.NopLogger{}
+	}
 	return &Node{
 		opts:    opts,
 		actions: make(map[string]ActionHandler),
 	}
+}
+
+func (n *Node) log() wsrpc.Logger {
+	if n != nil && n.opts.Logger != nil {
+		return n.opts.Logger
+	}
+	return wsrpc.NopLogger{}
 }
 
 // RegisterAction registers a command handler for a given action name.
@@ -146,13 +156,13 @@ func (n *Node) Start(ctx context.Context) error {
 			continue
 		}
 
-		logger.Infof("[wsrpc/wsnode] connecting to %s", wsURL)
+		n.log().Infof("[wsrpc/wsnode] connecting to %s", wsURL)
 		connectedAt := time.Now()
 		err = n.runSession(ctx, wsURL)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		logger.Warnf("[wsrpc/wsnode] disconnected (%v), reconnecting...", err)
+		n.log().Warnf("[wsrpc/wsnode] disconnected (%v), reconnecting...", err)
 
 		if time.Since(connectedAt) > time.Minute {
 			backoff = time.Second
@@ -184,7 +194,7 @@ func (n *Node) runSession(ctx context.Context, wsURL string) error {
 		return err
 	}
 	defer conn.Close()
-	logger.Infof("[wsrpc/wsnode] connected to wshub: id=%s", n.opts.NodeID)
+	n.log().Infof("[wsrpc/wsnode] connected to wshub: id=%s", n.opts.NodeID)
 
 	sendCh := make(chan wsrpc.Packet, 64)
 	done := make(chan struct{})

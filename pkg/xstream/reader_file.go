@@ -7,16 +7,18 @@ import (
 	"time"
 
 	"github.com/nxadm/tail"
-	"github.com/open-cmi/gobase/essential/logger"
 )
 
 func init() {
 	RegisterReader("file", readFile)
 }
 
-func readFile(ctx context.Context, channel string, onMessage func([]byte)) error {
+func readFile(ctx context.Context, channel string, onMessage func([]byte), log Logger) error {
+	if log == nil {
+		log = NopLogger{}
+	}
 	filePath := strings.TrimPrefix(channel, "file://")
-	logger.Infof("[xstream] file tail listener started on %s", filePath)
+	log.Infof("[xstream] file tail listener started on %s", filePath)
 
 	for {
 		if ctx.Err() != nil {
@@ -31,7 +33,7 @@ func readFile(ctx context.Context, channel string, onMessage func([]byte)) error
 			Logger:    tail.DiscardingLogger,
 		})
 		if err != nil {
-			logger.Errorf("[xstream] tail file %s failed: %v", filePath, err)
+			log.Errorf("[xstream] tail file %s failed: %v", filePath, err)
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
@@ -54,7 +56,7 @@ func readFile(ctx context.Context, channel string, onMessage func([]byte)) error
 				continue
 			}
 			if line.Err != nil {
-				logger.Warnf("[xstream] tail line error on %s: %v", filePath, line.Err)
+				log.Warnf("[xstream] tail line error on %s: %v", filePath, line.Err)
 				continue
 			}
 			trimmed := strings.TrimSpace(line.Text)

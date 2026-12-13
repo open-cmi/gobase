@@ -6,7 +6,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/open-cmi/gobase/essential/logger"
 	"github.com/pebbe/zmq4"
 )
 
@@ -14,7 +13,10 @@ func init() {
 	RegisterReader("zmq", readZMQ)
 }
 
-func readZMQ(ctx context.Context, channel string, onMessage func([]byte)) error {
+func readZMQ(ctx context.Context, channel string, onMessage func([]byte), log Logger) error {
+	if log == nil {
+		log = NopLogger{}
+	}
 	pull, err := zmq4.NewSocket(zmq4.PULL)
 	if err != nil {
 		return err
@@ -26,7 +28,7 @@ func readZMQ(ctx context.Context, channel string, onMessage func([]byte)) error 
 	if err := pull.Bind(channel); err != nil {
 		return err
 	}
-	logger.Infof("[xstream] zmq pull listening on %s", channel)
+	log.Infof("[xstream] zmq pull listening on %s", channel)
 
 	for {
 		if ctx.Err() != nil {

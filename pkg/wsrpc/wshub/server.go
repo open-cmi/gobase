@@ -12,8 +12,6 @@ import (
 	"net"
 	"net/http"
 	"time"
-
-	"github.com/open-cmi/gobase/essential/logger"
 )
 
 // ServerOptions configures a standalone wshub HTTP/WebSocket server.
@@ -62,7 +60,7 @@ func generateSelfSignedCert() (tls.Certificate, error) {
 	}, nil
 }
 
-func buildTLSConfig(certFile, keyFile string) (*tls.Config, error) {
+func (h *Hub) buildTLSConfig(certFile, keyFile string) (*tls.Config, error) {
 	var cert tls.Certificate
 	var err error
 	if certFile != "" && keyFile != "" {
@@ -70,13 +68,13 @@ func buildTLSConfig(certFile, keyFile string) (*tls.Config, error) {
 		if err != nil {
 			return nil, err
 		}
-		logger.Infof("[wsrpc/wshub] loaded TLS certificate from %s", certFile)
+		h.log().Infof("[wsrpc/wshub] loaded TLS certificate from %s", certFile)
 	} else {
 		cert, err = generateSelfSignedCert()
 		if err != nil {
 			return nil, err
 		}
-		logger.Infof("[wsrpc/wshub] generated in-memory self-signed TLS certificate")
+		h.log().Infof("[wsrpc/wshub] generated in-memory self-signed TLS certificate")
 	}
 
 	return &tls.Config{
@@ -107,15 +105,15 @@ func ListenAndServe(hub *Hub, opts ServerOptions) error {
 	}
 
 	if opts.EnableTLS {
-		tlsCfg, err := buildTLSConfig(opts.CertFile, opts.KeyFile)
+		tlsCfg, err := hub.buildTLSConfig(opts.CertFile, opts.KeyFile)
 		if err != nil {
 			return err
 		}
 		srv.TLSConfig = tlsCfg
-		logger.Infof("[wsrpc/wshub] standalone WSS server listening on %s%s", opts.ListenAddr, path)
+		hub.log().Infof("[wsrpc/wshub] standalone WSS server listening on %s%s", opts.ListenAddr, path)
 		return srv.ListenAndServeTLS("", "")
 	}
 
-	logger.Infof("[wsrpc/wshub] standalone WS server listening on %s%s", opts.ListenAddr, path)
+	hub.log().Infof("[wsrpc/wshub] standalone WS server listening on %s%s", opts.ListenAddr, path)
 	return srv.ListenAndServe()
 }

@@ -10,8 +10,6 @@ import (
 	"os"
 	"strings"
 	"time"
-
-	"github.com/open-cmi/gobase/essential/logger"
 )
 
 func init() {
@@ -29,7 +27,10 @@ func openStreamListener(channel string) (net.Listener, error) {
 	return net.Listen("tcp", addrStr)
 }
 
-func readTCP(ctx context.Context, channel string, onMessage func([]byte)) error {
+func readTCP(ctx context.Context, channel string, onMessage func([]byte), log Logger) error {
+	if log == nil {
+		log = NopLogger{}
+	}
 	ln, err := openStreamListener(channel)
 	if err != nil {
 		return err
@@ -41,22 +42,22 @@ func readTCP(ctx context.Context, channel string, onMessage func([]byte)) error 
 		_ = ln.Close()
 	}()
 
-	logger.Infof("[xstream] stream listener started on %s", channel)
+	log.Infof("[xstream] stream listener started on %s", channel)
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			logger.Warnf("[xstream] stream accept failed: %v", err)
+			log.Warnf("[xstream] stream accept failed: %v", err)
 			time.Sleep(time.Second)
 			continue
 		}
-		go handleStreamConn(ctx, conn, onMessage)
+		go handleStreamConn(ctx, conn, onMessage, log)
 	}
 }
 
-func handleStreamConn(ctx context.Context, conn net.Conn, onMessage func([]byte)) {
+func handleStreamConn(ctx context.Context, conn net.Conn, onMessage func([]byte), log Logger) {
 	defer conn.Close()
 
 	done := make(chan struct{})
@@ -78,7 +79,7 @@ func handleStreamConn(ctx context.Context, conn net.Conn, onMessage func([]byte)
 		}
 		if err != nil {
 			if !errors.Is(err, io.EOF) && ctx.Err() == nil {
-				logger.Debugf("[xstream] stream conn closed: %v", err)
+				log.Debugf("[xstream] stream conn closed: %v", err)
 			}
 			return
 		}
