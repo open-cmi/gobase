@@ -1,13 +1,10 @@
 package eyas
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
-
-	"github.com/open-cmi/gobase/essential/i18n"
 )
 
 type LongVersion struct {
@@ -93,7 +90,7 @@ func CurrentVersion() (v *SoftwareVersion, err error) {
 	buildfile := filepath.Join(GetWorkingDir(), "BUILDINFO")
 	contentByte, err := os.ReadFile(buildfile)
 	if err != nil {
-		return nil, errors.New(i18n.Sprintf("open version file failed"))
+		return nil, err
 	}
 
 	return ParseBuildInfo(contentByte), nil

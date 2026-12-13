@@ -99,13 +99,13 @@ func (c *VersionCommand) Run() error {
 	}
 
 	fmt.Printf("version: %s\n", GetVersion())
-	if d := GetReleaseDate(); d != "" {
-		fmt.Printf("release_date: %s\n", d)
-	}
-	if bt := GetBuildTime(); bt != "" {
-		fmt.Printf("build_time: %s\n", bt)
-	}
 	if verbose {
+		if d := GetReleaseDate(); d != "" {
+			fmt.Printf("release_date: %s\n", d)
+		}
+		if bt := GetBuildTime(); bt != "" {
+			fmt.Printf("build_time: %s\n", bt)
+		}
 		if info, ok := debug.ReadBuildInfo(); ok {
 			if info.GoVersion != "" {
 				fmt.Printf("go_version: %s\n", info.GoVersion)
