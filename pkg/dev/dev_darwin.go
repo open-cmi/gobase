@@ -26,41 +26,8 @@ func parseIORegProperty(output string, key string) string {
 	return ""
 }
 
-// GetDeviceID func
-// Deprecated: Use GetDevID instead.
-func GetDeviceID() string {
-	deviceIDMu.RLock()
-	if cachedDeviceID != "" {
-		id := cachedDeviceID
-		deviceIDMu.RUnlock()
-		return id
-	}
-	deviceIDMu.RUnlock()
-
-	deviceIDMu.Lock()
-	defer deviceIDMu.Unlock()
-	if cachedDeviceID != "" {
-		return cachedDeviceID
-	}
-
-	output, err := exec.Command("ioreg", "-rd1", "-c", "IOPlatformExpertDevice").Output()
-	if err != nil {
-		return ""
-	}
-
-	text := string(output)
-	deviceID := parseIORegProperty(text, "IOPlatformSerialNumber")
-	if deviceID == "" {
-		deviceID = parseIORegProperty(text, "IOPlatformUUID")
-	}
-
-	if deviceID != "" {
-		cachedDeviceID = deviceID
-	}
-	return deviceID
-}
-
-func GetDevID() string {
+// defaultGetDeviceID returns the macOS hardware serial or platform UUID.
+func defaultGetDeviceID() string {
 	deviceIDMu.RLock()
 	if cachedDeviceID != "" {
 		id := cachedDeviceID

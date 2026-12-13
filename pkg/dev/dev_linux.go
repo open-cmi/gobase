@@ -106,11 +106,11 @@ func GetDeviceIDFromFile() string {
 	return ""
 }
 
-// GetDeviceID returns the machine identifier in priority order:
+// defaultGetDeviceID returns the machine identifier in priority order:
 // 1. /sys/class/dmi/id/product_uuid (with placeholder filtering)
 // 2. root partition disk UUID (with LABEL filtering)
 // 3. /etc/machine-id (and fallback device files)
-func GetDeviceID() string {
+func defaultGetDeviceID() string {
 	if id := GetProductUUID(); id != "" {
 		return id
 	}
@@ -129,16 +129,6 @@ func GetDeviceIDLegacy() string {
 	}
 
 	return GetDeviceIDFromFile()
-}
-
-// weak device id, file is ok
-func GetDevID() string {
-	id := GetDeviceIDFromFile()
-	if id != "" {
-		return id
-	}
-
-	return GetDeviceIDFromDisk()
 }
 
 // GetDeviceIDFromDisk returns the filesystem UUID of the partition holding the
