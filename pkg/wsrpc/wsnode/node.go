@@ -27,6 +27,7 @@ type ActionHandler func(payload string) (string, error)
 // Options configures a wsnode client instance.
 type Options struct {
 	NodeID            string
+	Headers           http.Header            // Optional extra HTTP headers sent during WebSocket handshake
 	EndpointFunc      func() (string, error) // Called on each reconnect attempt to resolve ws:// or wss:// URL
 	OnConnected       func(n *Node)          // Optional hook invoked once a session is ready
 	HeartbeatInterval time.Duration
@@ -187,6 +188,11 @@ func (n *Node) runSession(ctx context.Context, wsURL string) error {
 		TLSClientConfig:  n.opts.TLSConfig,
 	}
 	header := http.Header{}
+	for k, vals := range n.opts.Headers {
+		for _, v := range vals {
+			header.Add(k, v)
+		}
+	}
 	header.Set("X-Node-ID", n.opts.NodeID)
 
 	conn, _, err := dialer.DialContext(ctx, wsURL, header)
