@@ -48,6 +48,10 @@ func Run() error {
 
 	var err error
 	args1 := os.Args[1]
+	if args1 == "-h" || args1 == "-help" || args1 == "--help" {
+		args1 = "help"
+	}
+
 	cmd, ok := cmdmapping[args1]
 	if ok {
 		err = cmd.Run()
@@ -55,7 +59,8 @@ func Run() error {
 		os.Args = append([]string{os.Args[0], "default"}, os.Args[1:]...)
 		err = defaultCommand.Run()
 	} else {
-		return fmt.Errorf("'%s' is not a sub command\nsee '%s help'", os.Args[1], prog)
+		cmd = &HelpCommand{}
+		cmd.Run()
 	}
 
 	return err

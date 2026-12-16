@@ -15,7 +15,7 @@ func (c *HelpCommand) Synopsis() string {
 
 func (c *HelpCommand) Run() error {
 	prog := path.Base(os.Args[0])
-	fmt.Printf("Usage: %s <subcommand> <subcommand args>\n\n", prog)
+	fmt.Printf("Usage: %s <subcommand> <subcommand options>\n\n", prog)
 
 	fmt.Printf("Subcommands:\n")
 	for name, command := range cmdmapping {
